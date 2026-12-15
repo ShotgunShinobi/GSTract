@@ -10,3 +10,5 @@ var/
 data/
 runs/
 .env
+build/
+dist/
