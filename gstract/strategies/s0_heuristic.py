@@ -147,10 +147,21 @@ class Heuristic:
 
     @staticmethod
     def _last_number(ln: _Line) -> tuple[float | None, list[Token]]:
-        for t in reversed(ln.tokens):
-            txt = ascii_digits(t.text).replace("₹", "").replace("Rs.", "").replace("Rs", "")
-            if NUM_RE.fullmatch(txt.strip("()")) and "%" not in t.text:
-                return to_number(txt), [t]
+        """The amount at the end of a line; OCR may split '5,47,348.50' into several tokens."""
+        toks = [t for t in ln.tokens if not re.fullmatch(r"[|₹:()\[\]]+|Rs\.?", t.text)]
+        tail: list[Token] = []
+        for t in reversed(toks):
+            txt = ascii_digits(t.text).replace("₹", "").replace("Rs.", "")
+            if "%" in t.text or not re.fullmatch(r"[-+]?[\d,.]+", txt.strip("()")):
+                break
+            tail.insert(0, t)
+            if len(tail) == 3:
+                break
+        while tail:
+            joined = "".join(ascii_digits(t.text).replace("₹", "") for t in tail).strip("()")
+            if NUM_RE.fullmatch(joined):
+                return to_number(joined), tail
+            tail = tail[1:]
         return None, []
 
     def _totals(self, lines: list[_Line], put) -> None:
@@ -189,7 +200,7 @@ class Heuristic:
                     if NUM_RE.fullmatch(ascii_digits(t.text).rstrip("%")) and "%" not in t.text]
             if len(nums) < 2:
                 continue
-            desc_toks = [t for t in toks[:hsn_i] if not re.fullmatch(r"\d{1,3}\.?", t.text)]
+            desc_toks = [t for t in toks[:hsn_i] if not re.fullmatch(r"\d{1,3}\.?|[|\[\]_—-]+", t.text)]
             if not desc_toks:
                 continue
             p = f"line_items[{n}]"

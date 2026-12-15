@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from gstract.core import telemetry
 from gstract.core.bundle import DocumentBundle, Token, union_box
 from gstract.core.cache import ResponseCache, SpendLedger, cache_key
 from gstract.core.models import (
@@ -140,12 +141,17 @@ def call_model(model: str, req: ModelRequest, bundle: DocumentBundle, strategy: 
             return ModelResponse(hit["text"], hit["data"], u, hit.get("model_served"), hit.get("stop_reason")), True
     if ledger:
         ledger.check()
-    try:
-        resp = get_client(model).complete(req)
-    except ModelError:
-        raise
-    except Exception as e:  # SDK/network/auth errors become strategy errors, not crashes
-        raise ModelError(f"{type(e).__name__}: {e}") from e
+    with telemetry.span("gstract.model_call", model=spec.model, strategy=strategy, prompt_version=version,
+                        images=sum(isinstance(p, ImagePart) for p in req.parts)) as sp:
+        try:
+            resp = get_client(model).complete(req)
+        except ModelError:
+            raise
+        except Exception as e:  # SDK/network/auth errors become strategy errors, not crashes
+            raise ModelError(f"{type(e).__name__}: {e}") from e
+        telemetry.set_attrs(sp, input_tokens=resp.usage.input_tokens, output_tokens=resp.usage.output_tokens,
+                            cost_usd=resp.usage.cost_usd, model_served=resp.model_served or "",
+                            stop_reason=resp.stop_reason or "")
     resp.usage.list_cost_usd = resp.usage.cost_usd
     if ledger and resp.usage.cost_usd:
         ledger.record(document=bundle.document_id, sha256=bundle.sha256, strategy=strategy, model=spec.model,

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GSTract</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%273%27 fill=%27%231f5fbf%27/%3E%3Cpath d=%27M4 8h8M4 5h8M4 11h5%27 stroke=%27white%27 stroke-width=%271.6%27/%3E%3C/svg%3E">
+</head>
+<body>
+<header>
+  <div class="brand">GSTract <span>GST invoices to validated JSON</span></div>
+  <nav>
+    <button data-tab="upload" class="active">Extract</button>
+    <button data-tab="review">Review queue <span id="review-count" class="pill" hidden></span></button>
+    <button data-tab="leaderboard">Leaderboard</button>
+  </nav>
+  <form id="key-form" class="key">
+    <label for="api-key">API key</label>
+    <input id="api-key" type="password" autocomplete="off" placeholder="paste your key">
+    <button type="submit">Save</button>
+  </form>
+</header>
+
+<main>
+  <section id="tab-upload" class="tab">
+    <div class="split">
+      <aside class="panel">
+        <h2>New document</h2>
+        <form id="upload-form">
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept="application/pdf,image/*" required>
+            <span id="drop-text">Drop a PDF or photo here, or choose a file</span>
+          </label>
+          <label>Policy <select id="policy"></select></label>
+          <p class="hint" id="policy-desc"></p>
+          <button type="submit" class="primary">Extract</button>
+        </form>
+        <p id="upload-msg" class="msg" role="status"></p>
+        <h2>Recent jobs</h2>
+        <ul id="jobs" class="jobs"></ul>
+      </aside>
+      <div id="result" class="panel result">
+        <p class="empty">Upload an invoice, or pick a recent job, to see every field with its evidence on the page.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-review" class="tab" hidden>
+    <div class="split">
+      <aside class="panel">
+        <h2>Fields waiting for a person</h2>
+        <ul id="queue" class="queue"></ul>
+      </aside>
+      <div id="review-detail" class="panel result">
+        <p class="empty">Pick a field. Accept it, correct it, or reject it; the decision is recorded with your key's name.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-leaderboard" class="tab" hidden>
+    <div class="panel">
+      <h2>Benchmark leaderboard</h2>
+      <p class="hint">Latest result for each dataset and policy. Silent errors are wrong values accepted without review;
+        cost is the uncached list price per page.</p>
+      <div id="board"></div>
+      <h3>Reports</h3>
+      <ul id="reports"></ul>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

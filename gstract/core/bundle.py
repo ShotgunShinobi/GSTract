@@ -171,3 +171,66 @@ def union_box(tokens: list[Token]) -> tuple[float, float, float, float] | None:
         return None
     return (min(t.bbox[0] for t in tokens), min(t.bbox[1] for t in tokens),
             max(t.bbox[2] for t in tokens), max(t.bbox[3] for t in tokens))
+
+
+# ------------------------------------------------------------------ safe serialisation (no pickle)
+
+
+def save_bundle(bundle: DocumentBundle, directory) -> None:
+    """Write a bundle as images.npz + bundle.json, so a sandboxed parser can hand it back without pickle."""
+    import json
+    from pathlib import Path
+
+    from gstract.gst.einvoice import QRVerification  # noqa: F401  (documented type of bundle.qr)
+
+    d = Path(directory)
+    d.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(d / "images.npz", **{f"p{p.index}": p.image for p in bundle.pages})
+
+    def tok(t: Token) -> list:
+        return [t.text, t.page, list(t.bbox), t.conf, t.source, t.size, list(t.color) if t.color else None]
+
+    meta = {k: v for k, v in bundle.metadata.items() if isinstance(v, (str, int, float, bool)) or v is None}
+    doc = {
+        "document_id": bundle.document_id, "sha256": bundle.sha256, "input_kind": bundle.input_kind,
+        "metadata": meta, "ocr_langs": bundle.ocr_langs,
+        "flags": [f.__dict__ | {"bbox": list(f.bbox) if f.bbox else None} for f in bundle.flags],
+        "qr": [{"signature_valid": q.signature_valid, "data": q.data, "error": q.error} for q in bundle.qr],
+        "pages": [{
+            "index": p.index, "kind": p.kind, "text_tokens": [tok(t) for t in p.text_tokens],
+            "ocr_tokens": [tok(t) for t in p.ocr_tokens], "to_original": p.to_original.tolist(),
+            "original_size": list(p.original_size), "quality": p.quality, "chars": p.chars,
+            "width_pt": p.width_pt, "height_pt": p.height_pt} for p in bundle.pages],
+    }
+    (d / "bundle.json").write_text(json.dumps(doc))
+
+
+def load_bundle(directory) -> DocumentBundle:
+    import json
+    from pathlib import Path
+
+    from gstract.gst.einvoice import QRVerification
+
+    d = Path(directory)
+    doc = json.loads((d / "bundle.json").read_text())
+    with np.load(d / "images.npz", allow_pickle=False) as imgs:
+        images = {k: imgs[k] for k in imgs.files}
+
+    def tok(x: list) -> Token:
+        return Token(x[0], x[1], tuple(x[2]), x[3], x[4], size=x[5], color=tuple(x[6]) if x[6] else None)
+
+    pages = []
+    for p in doc["pages"]:
+        chars = [c | {"bbox": tuple(c["bbox"]), "color": tuple(c["color"]) if c.get("color") else None}
+                 for c in p["chars"]]
+        pages.append(Page(index=p["index"], image=images[f"p{p['index']}"], kind=p["kind"],
+                          text_tokens=[tok(t) for t in p["text_tokens"]], ocr_tokens=[tok(t) for t in p["ocr_tokens"]],
+                          to_original=np.array(p["to_original"], dtype=np.float64),
+                          original_size=tuple(p["original_size"]), quality=p["quality"], chars=chars,
+                          width_pt=p["width_pt"], height_pt=p["height_pt"]))
+    b = DocumentBundle(document_id=doc["document_id"], sha256=doc["sha256"], input_kind=doc["input_kind"],
+                       pages=pages, metadata=doc["metadata"], ocr_langs=doc["ocr_langs"],
+                       flags=[Flag(**{**f, "bbox": tuple(f["bbox"]) if f["bbox"] else None}) for f in doc["flags"]],
+                       qr=[QRVerification(**q) for q in doc["qr"]])
+    b.assign_token_ids()
+    return b

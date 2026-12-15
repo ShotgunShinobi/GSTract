@@ -1,0 +1,67 @@
+<View>
+  <Header value="$doc_id"/>
+  <Text name="source" value="$source_url"/>
+  <Image name="page" valueList="$pages" zoom="true" zoomControl="true" rotateControl="false"/>
+  <RectangleLabels name="field" toName="page" showInline="false">
+    <Label value="invoice_number" background="#9467bd"/>
+    <Label value="invoice_date" background="#9467bd"/>
+    <Label value="invoice_type" background="#9467bd"/>
+    <Label value="place_of_supply" background="#9467bd"/>
+    <Label value="reverse_charge" background="#9467bd"/>
+    <Label value="irn" background="#9467bd"/>
+    <Label value="supplier.name" background="#1f77b4"/>
+    <Label value="supplier.gstin" background="#1f77b4"/>
+    <Label value="supplier.address" background="#1f77b4"/>
+    <Label value="supplier.state_code" background="#1f77b4"/>
+    <Label value="recipient.name" background="#2ca02c"/>
+    <Label value="recipient.gstin" background="#2ca02c"/>
+    <Label value="recipient.address" background="#2ca02c"/>
+    <Label value="recipient.state_code" background="#2ca02c"/>
+    <Label value="line.description" background="#ff7f0e"/>
+    <Label value="line.hsn_sac" background="#ff7f0e"/>
+    <Label value="line.quantity" background="#ff7f0e"/>
+    <Label value="line.unit" background="#ff7f0e"/>
+    <Label value="line.rate" background="#ff7f0e"/>
+    <Label value="line.discount" background="#ff7f0e"/>
+    <Label value="line.taxable_value" background="#ff7f0e"/>
+    <Label value="line.gst_rate" background="#ff7f0e"/>
+    <Label value="line.cgst" background="#ff7f0e"/>
+    <Label value="line.sgst" background="#ff7f0e"/>
+    <Label value="line.igst" background="#ff7f0e"/>
+    <Label value="line.cess" background="#ff7f0e"/>
+    <Label value="totals.taxable_value" background="#d62728"/>
+    <Label value="totals.cgst" background="#d62728"/>
+    <Label value="totals.sgst" background="#d62728"/>
+    <Label value="totals.igst" background="#d62728"/>
+    <Label value="totals.cess" background="#d62728"/>
+    <Label value="totals.round_off" background="#d62728"/>
+    <Label value="totals.grand_total" background="#d62728"/>
+    <Label value="totals.amount_in_words" background="#d62728"/>
+  </RectangleLabels>
+  <View visibleWhen="region-selected">
+    <Header value="Value exactly as printed"/>
+    <TextArea name="value" toName="page" perRegion="true" editable="true" maxSubmissions="1" rows="2"/>
+    <Header value="Line item row (1 = first row); line.* fields only"/>
+    <Number name="row" toName="page" perRegion="true" min="1"/>
+  </View>
+  <Header value="Languages printed on the invoice"/>
+  <Choices name="languages" toName="page" choice="multiple" showInline="true" required="true">
+    <Choice value="English"/>
+    <Choice value="Hindi"/>
+    <Choice value="Tamil"/>
+    <Choice value="Other"/>
+  </Choices>
+  <Header value="Document condition"/>
+  <Choices name="condition" toName="page" choice="single" showInline="true" required="true">
+    <Choice value="born_digital"/>
+    <Choice value="scan"/>
+    <Choice value="photo"/>
+  </Choices>
+  <Choices name="quality" toName="page" choice="single" showInline="true" required="true">
+    <Choice value="clean"/>
+    <Choice value="light"/>
+    <Choice value="medium"/>
+    <Choice value="heavy"/>
+  </Choices>
+  <TextArea name="notes" toName="page" rows="2" placeholder="Anything unusual (errors printed on the invoice, unreadable parts)"/>
+</View>

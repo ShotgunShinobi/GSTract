@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  APT_PACKAGES: >-
+    tesseract-ocr tesseract-ocr-hin tesseract-ocr-tam
+    fonts-noto-core fonts-lohit-deva fonts-lohit-taml fonts-dejavu-core fonts-comic-neue
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y $APT_PACKAGES
+      - name: Install
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install -p .venv -e '.[generator,dev]'
+          .venv/bin/python -m playwright install --with-deps chromium
+      - name: Lint
+        run: .venv/bin/ruff check gstract tests
+      - name: Tests
+        run: OMP_THREAD_LIMIT=1 .venv/bin/pytest -q
+
+  eval-gate:
+    # Runs the 50-document smoke set on every change. Fails if field accuracy drops by more than
+    # 2 points, or a critical field gets a new silent error, compared with datasets/baselines/smoke.json.
+    # Model policies run only when the repository has an ANTHROPIC_API_KEY secret; forks run S0 only.
+    needs: test
+    runs-on: ubuntu-24.04
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GSTRACT_MONTHLY_BUDGET_USD: "5"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y $APT_PACKAGES
+      - name: Install
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install -p .venv -e '.[generator]'
+          .venv/bin/python -m playwright install --with-deps chromium
+      - name: Restore OCR and model-response caches
+        uses: actions/cache@v4
+        with:
+          path: var/cache
+          key: gstract-cache-${{ hashFiles('gstract/prompts/**', 'gstract/config/**', 'datasets/smoke/manifest.jsonl') }}
+          restore-keys: gstract-cache-
+      - name: Rebuild the smoke documents from the frozen manifest
+        run: .venv/bin/gstract materialize smoke --workers 4
+      - name: Smoke eval
+        run: |
+          POLICIES=offline
+          if [ -n "$ANTHROPIC_API_KEY" ]; then POLICIES=offline,cascade; fi
+          .venv/bin/gstract eval --datasets smoke --policies "$POLICIES" --workers 4 --name ci --report
+      - name: Gate
+        run: .venv/bin/gstract gate --run latest
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: runs/
+          if-no-files-found: ignore

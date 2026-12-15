@@ -1,0 +1,79 @@
+# docker compose up --build -d          API + 2 workers + Redis + Postgres + web (nginx)
+# docker compose --profile gpu up -d    also starts an open-weight VLM server for the S5 / qwen-vl slot
+# Secrets come from your shell or a .env file next to this one (see .env.example). Never commit them.
+
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql+psycopg://gstract:${POSTGRES_PASSWORD:-gstract}@postgres:5432/gstract
+    REDIS_URL: redis://redis:6379/0
+    GSTRACT_API_KEYS: ${GSTRACT_API_KEYS:?set GSTRACT_API_KEYS, e.g. demo:a-long-random-key}
+    GSTRACT_DEFAULT_POLICY: ${GSTRACT_DEFAULT_POLICY:-cascade}
+    GSTRACT_MONTHLY_BUDGET_USD: ${GSTRACT_MONTHLY_BUDGET_USD:-50}
+    GSTRACT_WEBHOOK_SECRET: ${GSTRACT_WEBHOOK_SECRET:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    REDUCTO_API_KEY: ${REDUCTO_API_KEY:-}
+    GSTRACT_OPENAI_COMPAT_BASE_URL: ${GSTRACT_OPENAI_COMPAT_BASE_URL:-http://gpu-worker:8000/v1}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    OTEL_SERVICE_NAME: gstract
+  volumes:
+    - storage:/srv/var
+    - runs:/srv/runs
+    - ./data:/srv/data:ro
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_started}
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+
+  worker:
+    <<: *app
+    command: ["gstract", "worker"]
+    deploy: {replicas: 2}
+
+  web:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [api]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gstract
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gstract}
+      POSTGRES_DB: gstract
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gstract"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  gpu-worker:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:latest
+    command: ["--model", "Qwen/Qwen2.5-VL-7B-Instruct", "--max-model-len", "16384"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+volumes:
+  storage: {}
+  runs: {}
+  redis: {}
+  pg: {}

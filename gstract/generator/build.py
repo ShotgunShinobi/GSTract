@@ -258,3 +258,28 @@ def load_manifest(split: str, manifest_root: Path | None = None) -> list[dict]:
 
 def plan_as_dicts(split: str, n: int | None = None) -> list[dict]:
     return [asdict(p) for p in plan(split, n)]
+
+
+def materialize(split: str, workers: int = 4, dpi: int = 200, data_root: Path | None = None) -> dict:
+    """Rebuild the documents a frozen manifest lists (without rewriting the manifest) and compare hashes.
+
+    Ground truth comes from seeded Python and is always identical; rendered bytes can differ across browser
+    and font versions, which is reported but does not change the labels.
+    """
+    data_root = data_root or settings().data_dir
+    rows = load_manifest(split)
+    src_split = "dev" if split == "smoke" else split
+    wanted = {r["doc_id"]: r for r in rows}
+    items = [it for it in plan(src_split) if it.doc_id in wanted]
+    # dev items forced to 2 pages etc. are reproduced by plan(); a manifest built with --n uses a prefix of plan()
+    out_dir = data_root / src_split
+    args = [(it, str(out_dir), dpi) for it in items]
+    if workers > 1 and len(args) > 1:
+        ctx = mp.get_context("spawn")
+        with ctx.Pool(workers, initializer=_init_worker, initargs=(dpi,)) as pool:
+            built = pool.map(_build_star, args, chunksize=2)
+    else:
+        built = [build_one(*a) for a in args]
+    same = sum(1 for b in built if b["sha256"] == wanted[b["doc_id"]]["sha256"])
+    return {"split": split, "built": len(built), "listed": len(rows), "identical_bytes": same,
+            "missing": sorted(set(wanted) - {b["doc_id"] for b in built})}

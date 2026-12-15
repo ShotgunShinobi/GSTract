@@ -30,7 +30,7 @@ def _int(name: str, default: int) -> int:
 class Settings:
     home: Path = field(default_factory=lambda: _path("GSTRACT_HOME", REPO_ROOT))
     data_dir: Path = field(default_factory=lambda: _path("GSTRACT_DATA_DIR", _path("GSTRACT_HOME", REPO_ROOT) / "data"))
-    datasets_dir: Path = field(default_factory=lambda: _path("GSTRACT_DATASETS_DIR", REPO_ROOT / "datasets"))
+    datasets_dir: Path = field(default_factory=lambda: _path("GSTRACT_DATASETS_DIR", _path("GSTRACT_HOME", REPO_ROOT) / "datasets"))
     var_dir: Path = field(default_factory=lambda: _path("GSTRACT_VAR_DIR", _path("GSTRACT_HOME", REPO_ROOT) / "var"))
     runs_dir: Path = field(default_factory=lambda: _path("GSTRACT_RUNS_DIR", _path("GSTRACT_HOME", REPO_ROOT) / "runs"))
     database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", ""))
@@ -51,6 +51,10 @@ class Settings:
     parse_timeout_s: int = field(default_factory=lambda: _int("GSTRACT_PARSE_TIMEOUT_S", 60))
     parse_memory_mb: int = field(default_factory=lambda: _int("GSTRACT_PARSE_MEMORY_MB", 2048))
     default_policy: str = field(default_factory=lambda: os.environ.get("GSTRACT_DEFAULT_POLICY", "cascade"))
+
+    @property
+    def web_dir(self) -> Path:
+        return _path("GSTRACT_WEB_DIR", self.home / "web")
 
     @property
     def storage_dir(self) -> Path:

@@ -1,4 +1,4 @@
-"""Command line: gstract generate | extract | eval | report | gate | purge | worker."""
+"""Command line: gstract generate | materialize | extract | eval | report | gate | purge | worker."""
 
 from __future__ import annotations
 
@@ -19,6 +19,19 @@ def cmd_generate(a: argparse.Namespace) -> int:
         else:
             rows = build_split(split, n=a.n, workers=a.workers, dpi=a.dpi)
         print(f"{split}: {len(rows)} documents, {sum(r['pages'] for r in rows)} pages in {time.time() - t0:.0f}s")
+    return 0
+
+
+def cmd_materialize(a: argparse.Namespace) -> int:
+    from gstract.generator.build import materialize
+
+    out = materialize(a.split, workers=a.workers, dpi=a.dpi)
+    print(json.dumps(out, indent=2))
+    if out["missing"]:
+        return 1
+    if out["identical_bytes"] < out["built"]:
+        print(f"note: {out['built'] - out['identical_bytes']} documents rendered with different bytes than the "
+              "frozen manifest (browser or font versions differ); labels are unaffected", file=sys.stderr)
     return 0
 
 
@@ -73,6 +86,28 @@ def cmd_purge(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_gold(a: argparse.Namespace) -> int:
+    from gstract import gold
+
+    if a.action == "config":
+        print(gold.label_config(), end="")
+        return 0
+    if not a.path:
+        print(f"gstract gold {a.action} needs a path", file=sys.stderr)
+        return 2
+    if a.action == "prepare":
+        print(json.dumps(gold.prepare(a.path, url_prefix=a.url_prefix), indent=2))
+        return 0
+    out = gold.import_export(a.path, strict=not a.allow_errors)
+    for doc_id, problems in out["problems"].items():
+        print(doc_id)
+        for line in problems:
+            print(f"  {line}")
+    print(f"imported {out['imported']} of {out['tasks']} tasks -> {out['manifest']}")
+    blocked = any(p.startswith("error") for ps in out["problems"].values() for p in ps)
+    return 1 if blocked and not a.allow_errors else 0
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from gstract.worker.jobs import run_worker
 
@@ -90,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--workers", type=int, default=4)
     g.add_argument("--dpi", type=int, default=200)
     g.set_defaults(fn=cmd_generate)
+
+    mt = sub.add_parser("materialize", help="rebuild the documents a frozen manifest lists (e.g. smoke for CI)")
+    mt.add_argument("split", choices=["dev", "test", "adversarial", "smoke"])
+    mt.add_argument("--workers", type=int, default=4)
+    mt.add_argument("--dpi", type=int, default=200)
+    mt.set_defaults(fn=cmd_materialize)
 
     x = sub.add_parser("extract", help="extract one document and print the result")
     x.add_argument("file")
@@ -116,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(fn=cmd_report)
 
     gt = sub.add_parser("gate", help="CI gate: compare a smoke run with the release baseline")
-    gt.add_argument("--run", required=True)
+    gt.add_argument("--run", default="latest", help='run id or directory; "latest" is the newest run')
     gt.add_argument("--baseline", default="datasets/baselines/smoke.json")
     gt.add_argument("--max-drop", type=float, default=2.0)
     gt.add_argument("--write-baseline", action="store_true", help="make this run the new baseline")
@@ -125,6 +166,13 @@ def main(argv: list[str] | None = None) -> int:
     pu = sub.add_parser("purge", help="delete uploads older than the retention period")
     pu.add_argument("--days", type=int, default=30)
     pu.set_defaults(fn=cmd_purge)
+
+    gd = sub.add_parser("gold", help="real-invoice gold set: Label Studio tasks in, ground truth out")
+    gd.add_argument("action", choices=["prepare", "import", "config"])
+    gd.add_argument("path", nargs="?", default="", help="prepare: folder of invoices; import: Label Studio JSON export")
+    gd.add_argument("--url-prefix", default="/data/local-files/?d=", help="page URL prefix in the tasks")
+    gd.add_argument("--allow-errors", action="store_true", help="import documents with labelling errors anyway")
+    gd.set_defaults(fn=cmd_gold)
 
     w = sub.add_parser("worker", help="run a job worker")
     w.add_argument("--burst", action="store_true")

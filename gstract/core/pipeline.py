@@ -10,7 +10,9 @@ import datetime as dt
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from gstract.core import telemetry
 from gstract.core.bundle import DocumentBundle
 from gstract.core.cache import ResponseCache, SpendLedger
 from gstract.core.preprocess import IngestOptions, load_bytes
@@ -41,6 +43,13 @@ class Candidate:
         crit = [self.output.fields[f].confidence for f in CRITICAL_FIELDS
                 if f in self.output.fields and self.output.fields[f].value is not None]
         return (-hard, -len(self.failed), sum(crit) / len(crit) if crit else 0.0)
+
+
+def _extract(strat: Any, step: str, bundle: DocumentBundle, retry: RetryHint | None = None) -> Any:
+    with telemetry.span("gstract.extract", step=step, retry=retry is not None) as sp:
+        out = strat.extract(bundle, retry=retry) if retry else strat.extract(bundle)
+        telemetry.set_attrs(sp, error=bool(out.error), model=out.model or "", cost_usd=out.usage.cost_usd)
+        return out
 
 
 class Pipeline:
@@ -81,6 +90,14 @@ class Pipeline:
     # ------------------------------------------------------------------ core
 
     def run_bundle(self, bundle: DocumentBundle) -> ExtractionResult:
+        with telemetry.span("gstract.pipeline", document_id=bundle.document_id, policy=self.policy.name,
+                            pages=len(bundle.pages), input_kind=bundle.input_kind) as sp:
+            result = self._run(bundle)
+            telemetry.set_attrs(sp, status=result.status, strategy=result.strategy, attempts=len(result.attempts),
+                                flags=len(result.flags), cost_usd=result.cost_usd)
+            return result
+
+    def _run(self, bundle: DocumentBundle) -> ExtractionResult:
         t0 = time.monotonic()
         if self.security_scan:
             scan(bundle)
@@ -90,7 +107,7 @@ class Pipeline:
         candidates: list[Candidate] = []
         for i, step in enumerate(steps):
             strat = make_strategy(step, self.cache, self.ledger)
-            out = strat.extract(bundle)
+            out = _extract(strat, step, bundle)
             attempts.append(_attempt(out, step, "initial" if i == 0 else "escalation"))
             if out.error:
                 if _fatal(out.error):
@@ -103,7 +120,7 @@ class Pipeline:
                 fields = sorted({f for o in retryable for f in o.fields})
                 hint = RetryHint(failed=retryable, previous=out, fields=fields,
                                  crops=any(RULES_BY_ID[o.rule].crop_retry for o in retryable))
-                out2 = strat.extract(bundle, retry=hint)
+                out2 = _extract(strat, step, bundle, hint)
                 attempts.append(_attempt(out2, step, "retry", [o.rule for o in retryable]))
                 if not out2.error:
                     cand2 = Candidate(out2, run_rules(out2.invoice(), ctx), step)

@@ -235,6 +235,12 @@ def _update_index(summary: dict) -> None:
 
 
 def load_run(run: str) -> dict:
+    """Load a run summary by id, directory or summary path. "latest" means the last run in runs/index.json."""
+    if run == "latest":
+        idx = settings().runs_dir / "index.json"
+        if not idx.exists():
+            raise FileNotFoundError("no runs yet: runs/index.json is missing")
+        run = json.loads(idx.read_text())[-1]["run_id"]
     p = Path(run)
     if not p.exists():
         p = settings().runs_dir / run

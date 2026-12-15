@@ -59,6 +59,9 @@ def isolated_var(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GSTRACT_CACHE_DIR", str(tmp_path_factory.getbasetemp() / "shared-cache"))
     reset_settings()
     yield var
+    from gstract.worker.jobs import wait_for_threads
+
+    wait_for_threads(60)  # in-process API jobs must finish before this test's DB goes away
     models.clear_clients()
     reset_settings()
 
