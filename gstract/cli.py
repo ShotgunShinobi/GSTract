@@ -34,12 +34,15 @@ def cmd_extract(a: argparse.Namespace) -> int:
 def cmd_eval(a: argparse.Namespace) -> int:
     from gstract.eval.runner import EvalConfig, run_matrix
 
-    cfg = EvalConfig(datasets=a.datasets.split(","), strategies=a.strategies.split(","),
-                     models=a.models.split(",") if a.models else None, prompt_versions=None,
-                     limit=a.limit, workers=a.workers, use_scan=not a.no_scan, budget_check=not a.skip_budget,
-                     run_name=a.name)
+    cfg = EvalConfig(datasets=a.datasets.split(","), policies=a.policies.split(","), limit=a.limit,
+                     workers=a.workers, security_scan=not a.no_scan, name=a.name, ocr_langs=a.ocr_langs,
+                     today=a.today, cache=not a.no_cache)
     summary = run_matrix(cfg)
     print(json.dumps(summary, indent=2))
+    if a.report:
+        from gstract.eval.report.build import build_reports
+
+        print(build_reports([summary["run_id"]]))
     return 0
 
 
@@ -52,8 +55,11 @@ def cmd_report(a: argparse.Namespace) -> int:
 
 
 def cmd_gate(a: argparse.Namespace) -> int:
-    from gstract.eval.gate import check_gate
+    from gstract.eval.gate import check_gate, write_baseline
 
+    if a.write_baseline:
+        print(f"baseline written to {write_baseline(a.run, a.baseline)}")
+        return 0
     ok, lines = check_gate(a.run, a.baseline, max_drop_points=a.max_drop)
     print("\n".join(lines))
     return 0 if ok else 1
@@ -91,15 +97,17 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--no-scan", action="store_true")
     x.set_defaults(fn=cmd_extract)
 
-    e = sub.add_parser("eval", help="run an evaluation matrix")
-    e.add_argument("--datasets", default="smoke")
-    e.add_argument("--strategies", default="s0")
-    e.add_argument("--models", default=None, help="comma-separated model slots or ids (LLM strategies)")
+    e = sub.add_parser("eval", help="run an evaluation matrix (datasets x policies)")
+    e.add_argument("--datasets", default="smoke", help="comma-separated: dev,test,adversarial,smoke")
+    e.add_argument("--policies", default="offline", help="comma-separated policies from policies.yaml")
     e.add_argument("--limit", type=int, default=None)
     e.add_argument("--workers", type=int, default=4)
     e.add_argument("--no-scan", action="store_true", help="disable the security scan (attack-rate baseline)")
-    e.add_argument("--skip-budget", action="store_true")
+    e.add_argument("--no-cache", action="store_true", help="ignore cached model responses")
+    e.add_argument("--ocr-langs", default="eng+hin+tam")
+    e.add_argument("--today", default=None, help="ISO date the date rules treat as today")
     e.add_argument("--name", default=None)
+    e.add_argument("--report", action="store_true", help="render the HTML report afterwards")
     e.set_defaults(fn=cmd_eval)
 
     r = sub.add_parser("report", help="render leaderboard, slices and failure gallery")
@@ -111,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--run", required=True)
     gt.add_argument("--baseline", default="datasets/baselines/smoke.json")
     gt.add_argument("--max-drop", type=float, default=2.0)
+    gt.add_argument("--write-baseline", action="store_true", help="make this run the new baseline")
     gt.set_defaults(fn=cmd_gate)
 
     pu = sub.add_parser("purge", help="delete uploads older than the retention period")

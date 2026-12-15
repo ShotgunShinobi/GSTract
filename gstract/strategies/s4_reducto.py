@@ -44,7 +44,8 @@ class Reducto:
         hit = self.cache.get(key) if self.cache else None
         if hit:
             usage = Usage(**hit["usage"])
-            usage.cached = True
+            usage.list_cost_usd = usage.list_cost_usd or usage.cost_usd
+            usage.cost_usd, usage.calls, usage.cached = 0.0, 0, True
             return self._to_output(bundle, hit["result"], usage)
         api_key = os.environ.get("REDUCTO_API_KEY")
         if not api_key:
@@ -80,6 +81,7 @@ class Reducto:
         credits = float((j.get("usage") or {}).get("credits") or 0)
         usage = Usage(calls=1, latency_ms=int((time.monotonic() - t0) * 1000),
                       cost_usd=round(credits * self.usd_per_credit, 6))
+        usage.list_cost_usd = usage.cost_usd
         result = j.get("result")
         if isinstance(result, list):  # older responses wrap the object in a list
             result = result[0] if result else {}

@@ -34,7 +34,8 @@ class Usage(BaseModel):
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # actually spent (0 on a cache hit)
+    list_cost_usd: float = 0.0  # what the call costs uncached: the number the benchmark reports
     latency_ms: int = 0
     calls: int = 0
     cached: bool = False
@@ -46,6 +47,7 @@ class Usage(BaseModel):
             cache_read_tokens=self.cache_read_tokens + other.cache_read_tokens,
             cache_write_tokens=self.cache_write_tokens + other.cache_write_tokens,
             cost_usd=round(self.cost_usd + other.cost_usd, 6),
+            list_cost_usd=round(self.list_cost_usd + other.list_cost_usd, 6),
             latency_ms=self.latency_ms + other.latency_ms,
             calls=self.calls + other.calls,
             cached=self.cached and other.cached,
@@ -91,6 +93,7 @@ class ExtractionResult(BaseModel):
     flags: list[str] = Field(default_factory=list)
     attempts: list[Attempt] = Field(default_factory=list)
     cost_usd: float = 0.0
+    list_cost_usd: float = 0.0
     latency_ms: int = 0
     pages: int = 1
 

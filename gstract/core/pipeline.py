@@ -120,7 +120,7 @@ class Pipeline:
             return ExtractionResult(document_id=bundle.document_id, strategy=self.policy.name, model=None,
                                     prompt_version="", status="failed", reason=errors, fields={},
                                     flags=[f.label() for f in bundle.flags], attempts=attempts,
-                                    cost_usd=total.cost_usd, latency_ms=int((time.monotonic() - t0) * 1000),
+                                    cost_usd=total.cost_usd, list_cost_usd=total.list_cost_usd, latency_ms=int((time.monotonic() - t0) * 1000),
                                     pages=len(bundle.pages))
         best = max(reversed(candidates), key=lambda c: c.rank())  # ties go to the later (stronger) attempt
         fields, status, reason = self._decide(best, bundle)
@@ -128,7 +128,7 @@ class Pipeline:
             document_id=bundle.document_id, strategy=best.step, model=best.output.model,
             prompt_version=best.output.prompt_version, status=status, reason=f"{reason} (routed by {why})",
             fields=fields, validation=best.outcomes, flags=[f.label() for f in bundle.flags], attempts=attempts,
-            cost_usd=round(total.cost_usd, 6), latency_ms=int((time.monotonic() - t0) * 1000),
+            cost_usd=round(total.cost_usd, 6), list_cost_usd=round(total.list_cost_usd, 6), latency_ms=int((time.monotonic() - t0) * 1000),
             pages=len(bundle.pages))
 
     def _should_escalate(self, cand: Candidate) -> bool:
@@ -168,8 +168,10 @@ class Pipeline:
             fr = fields.setdefault(f, FieldResult(value=None))
             if fr.value is None and fr.status == "accepted":
                 fr.status, fr.decided_by = "needs_review", "missing"
-        for fr in fields.values():
-            if fr.status == "accepted" and fr.value is not None and fr.confidence < self.threshold:
+        for path, fr in fields.items():
+            # a confident "not printed" stands; an unsure one on a critical field gets a look
+            if fr.status == "accepted" and fr.confidence < self.threshold and (
+                    fr.value is not None or path in CRITICAL_FIELDS):
                 fr.status, fr.decided_by = "needs_review", "low_confidence"
         if bundle.flags:
             for f in CRITICAL_FIELDS:

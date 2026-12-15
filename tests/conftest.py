@@ -46,3 +46,30 @@ def invoice() -> Invoice:
 @pytest.fixture
 def today() -> dt.date:
     return dt.date(2026, 12, 15)
+
+
+@pytest.fixture(autouse=True)
+def isolated_var(tmp_path_factory, monkeypatch):
+    """Caches, ledger and DB of each test live in a temp dir; registered fake clients are cleared."""
+    from gstract.core import models
+    from gstract.settings import reset_settings
+
+    var = tmp_path_factory.mktemp("var")
+    monkeypatch.setenv("GSTRACT_VAR_DIR", str(var))
+    monkeypatch.setenv("GSTRACT_CACHE_DIR", str(tmp_path_factory.getbasetemp() / "shared-cache"))
+    reset_settings()
+    yield var
+    models.clear_clients()
+    reset_settings()
+
+
+@pytest.fixture(scope="session")
+def renderer():
+    try:
+        from gstract.generator.render import Renderer
+
+        r = Renderer(dpi=150)
+    except Exception as e:  # no browser in this environment
+        pytest.skip(f"Chromium not available: {e}")
+    yield r
+    r.close()

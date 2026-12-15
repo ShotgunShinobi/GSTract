@@ -135,7 +135,8 @@ def call_model(model: str, req: ModelRequest, bundle: DocumentBundle, strategy: 
         hit = cache.get(key)
         if hit:
             u = Usage(**hit["usage"])
-            u.cached = True
+            u.list_cost_usd = u.list_cost_usd or u.cost_usd
+            u.cost_usd, u.calls, u.cached = 0.0, 0, True
             return ModelResponse(hit["text"], hit["data"], u, hit.get("model_served"), hit.get("stop_reason")), True
     if ledger:
         ledger.check()
@@ -145,6 +146,7 @@ def call_model(model: str, req: ModelRequest, bundle: DocumentBundle, strategy: 
         raise
     except Exception as e:  # SDK/network/auth errors become strategy errors, not crashes
         raise ModelError(f"{type(e).__name__}: {e}") from e
+    resp.usage.list_cost_usd = resp.usage.cost_usd
     if ledger and resp.usage.cost_usd:
         ledger.record(document=bundle.document_id, sha256=bundle.sha256, strategy=strategy, model=spec.model,
                       prompt_version=version, input_tokens=resp.usage.input_tokens,

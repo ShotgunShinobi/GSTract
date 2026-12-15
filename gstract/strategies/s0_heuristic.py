@@ -140,7 +140,8 @@ class Heuristic:
 
         self._totals(lines, put)
         n = self._line_items(lines, put)
-        fields = {p: found.get(p, FieldResult(value=None, confidence=0.9)) for p in all_paths(n)}
+        # "not found" is not evidence of absence for a regex baseline
+        fields = {p: found.get(p, FieldResult(value=None, confidence=0.5)) for p in all_paths(n)}
         return StrategyOutput(strategy=self.name, model=None, prompt_version=VERSION, fields=fields,
                               usage=Usage(calls=0))
 
