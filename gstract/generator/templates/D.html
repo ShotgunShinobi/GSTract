@@ -1,0 +1,48 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Receipt</title>
+<style>
+{{ base_css }}
+body { font-family: "DejaVu Sans Mono", monospace; font-size: 9.5px; color: #111; }
+.page { padding: 4mm 3.5mm 6mm; }
+.c { text-align: center; } .r { text-align: right; }
+.nm { font-size: 13px; font-weight: bold; }
+.hr { border-top: 1px dashed #000; margin: 3px 0; }
+.it { margin: 2px 0; }
+.it .d { display: block; }
+.it .q { display: flex; justify-content: space-between; }
+.kv { display: flex; justify-content: space-between; }
+.big { font-size: 13px; font-weight: bold; }
+.small { font-size: 8px; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="c"><div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+    {% if inv.supplier.address %}<div class="small">{{ m.addr("supplier.address", v.sup_addr_lines) }}</div>{% endif %}
+    <div>GSTIN:{{ m.f("supplier.gstin", inv.supplier.gstin) }}</div>
+    <div>{% if v.lang == "hi" %}कर बीजक{% elif v.lang == "ta" %}வரி ரசீது{% else %}CASH BILL{% endif %}</div></div>
+  <div class="hr"></div>
+  <div class="kv"><span>Bill:{{ m.f("invoice_number", inv.invoice_number) }}</span><span>{{ m.f("invoice_date", v.date) }} {{ v.time }}</span></div>
+  <div class="kv"><span>Cashier: {{ v.cashier }}</span>{% if inv.recipient.name %}<span>{{ m.f("recipient.name", inv.recipient.name) }}</span>{% endif %}</div>
+  {% if inv.recipient.gstin %}<div>Cust GSTIN:{{ m.f("recipient.gstin", inv.recipient.gstin) }}</div>{% endif %}
+  <div class="hr"></div>
+  <div class="kv"><span>ITEM</span><span>AMT</span></div>
+  <div class="hr"></div>
+  {% for i in pg %}{% set l = v.lines[i] %}
+  <div class="it"><span class="d">{{ m.lf(i, "description", l.description) }}</span>
+    <div class="q"><span>{{ m.lf(i, "quantity", l.qty) }} x {{ m.lf(i, "rate", l.rate) }}{% if l.hsn %} HSN:{{ m.lf(i, "hsn_sac", l.hsn) }}{% endif %} GST{{ m.lf(i, "gst_rate", l.gst_rate) }}%</span>
+      <span>{% if l.discount and l.discount != "0.00" %}-{{ m.lf(i, "discount", l.discount) }} {% endif %}{{ m.lf(i, "taxable_value", l.taxable) }}</span></div></div>
+  {% endfor %}
+  <div class="hr"></div>
+  <div class="kv"><span>Items: {{ inv.line_items|length }}</span><span>Taxable {{ m.f("totals.taxable_value", v.taxable) }}</span></div>
+  {% if v.intra %}<div class="kv"><span>CGST</span><span>{{ m.f("totals.cgst", v.cgst) }}</span></div>
+  <div class="kv"><span>{{ v.sgst_label }}</span><span>{{ m.f("totals.sgst", v.sgst) }}</span></div>
+  {% else %}<div class="kv"><span>IGST</span><span>{{ m.f("totals.igst", v.igst) }}</span></div>{% endif %}
+  {% if v.cess %}<div class="kv"><span>CESS</span><span>{{ m.f("totals.cess", v.cess) }}</span></div>{% endif %}
+  {% if v.round_off %}<div class="kv"><span>R/Off</span><span>{{ m.f("totals.round_off", v.round_off) }}</span></div>{% endif %}
+  <div class="hr"></div>
+  <div class="kv big"><span>TOTAL {{ v.cur }}</span><span>{{ m.f("totals.grand_total", v.grand) }}</span></div>
+  <div class="hr"></div>
+  <div class="c small">{% if v.lang == "hi" %}धन्यवाद{% elif v.lang == "ta" %}நன்றி{% else %}THANK YOU, VISIT AGAIN{% endif %}<br>*** Prices inclusive of no other charges ***</div>
+</div>
+{% endfor %}
+</body></html>

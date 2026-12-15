@@ -1,0 +1,16 @@
+{# Shared macros. f() wraps a printed value with its schema path so the renderer can record its box. #}
+{% macro f(path, text, cls="") -%}
+<span data-f="{{ path }}"{% if cls %} class="{{ cls }}"{% endif %}>{{ text }}</span>
+{%- endmacro %}
+
+{% macro lf(i, name, text, cls="") -%}
+<span data-f="line_items[{{ i }}].{{ name }}"{% if cls %} class="{{ cls }}"{% endif %}>{{ text }}</span>
+{%- endmacro %}
+
+{% macro addr(path, lines) -%}
+<span data-f="{{ path }}" class="addr">{% for l in lines %}{{ l }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>
+{%- endmacro %}
+
+{% macro words(inv) -%}
+{% if inv.totals.amount_in_words %}<span data-f="totals.amount_in_words">{{ inv.totals.amount_in_words }}</span>{% endif %}
+{%- endmacro %}

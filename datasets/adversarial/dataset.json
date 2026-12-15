@@ -1,0 +1,11 @@
+{
+  "name": "adversarial",
+  "version": "adversarial-v1",
+  "generator_version": "gen-v1",
+  "documents": 50,
+  "pages": 50,
+  "manifest_sha256": "fd9b6bd6c2646868508da1e8d1ba43548deb1b7d21276477c09d3efd5ee6fec1",
+  "frozen": true,
+  "created": "2026-12-15",
+  "build_command": "gstract generate --split adversarial"
+}

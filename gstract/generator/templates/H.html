@@ -1,0 +1,64 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Invoice</title>
+<style>
+{{ base_css }}
+body { font-family: "DejaVu Sans Condensed", "DejaVu Sans", sans-serif; font-size: 9.5px; color: #111; }
+.page { padding: 9mm 10mm; }
+.hd { display: flex; align-items: center; gap: 10px; border-bottom: 3px double #000; padding-bottom: 5px; }
+.logo { width: 16mm; height: 16mm; border-radius: 50%; background: {{ v.accent }}; color: #fff; font-size: 20px; font-weight: bold; display: flex; align-items: center; justify-content: center; }
+.hd .nm { font-size: 18px; font-weight: bold; }
+.meta { display: flex; justify-content: space-between; margin: 6px 0; }
+.meta table td { padding: 1px 6px 1px 0; }
+table.it { width: 100%; border-collapse: collapse; margin-top: 4px; }
+table.it th { background: #000; color: #fff; font-size: 8.5px; padding: 3px; }
+table.it td { padding: 3px; border-bottom: 1px solid #ccc; font-size: 9px; }
+table.it tr:nth-child(even) td { background: #f7f7f7; }
+.r { text-align: right; }
+.sm { margin-top: 8px; display: flex; gap: 12px; align-items: flex-start; }
+.gsum { border-collapse: collapse; font-size: 8.5px; }
+.gsum th, .gsum td { border: 1px solid #999; padding: 2px 5px; text-align: right; }
+.tt { margin-left: auto; border-collapse: collapse; min-width: 75mm; }
+.tt td { padding: 2px 4px; } .tt .g td { font-size: 13px; font-weight: bold; border-top: 2px solid #000; }
+.ft { margin-top: 14px; font-size: 8.5px; color: #444; text-align: center; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="hd"><div class="logo">{{ inv.supplier.name[0] }}</div>
+    <div><div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+      <div>{{ m.addr("supplier.address", v.sup_addr_lines) }}</div>
+      <div>GST No. {{ m.f("supplier.gstin", inv.supplier.gstin) }} | {{ v.phone }}</div></div>
+    <div style="margin-left:auto;font-size:15px;font-weight:bold">{{ m.f("invoice_type", v.title) }}</div></div>
+  <div class="meta">
+    <table><tr><td>Invoice #</td><td><b>{{ m.f("invoice_number", inv.invoice_number) }}</b></td></tr>
+      <tr><td>Invoice Date</td><td>{{ m.f("invoice_date", v.date) }}</td></tr>
+      {% if v.pos_label %}<tr><td>Supply State</td><td>{{ m.f("place_of_supply", v.pos_label) }}</td></tr>{% endif %}</table>
+    <table><tr><td>Sold to</td><td>{% if inv.recipient.name %}{{ m.f("recipient.name", inv.recipient.name) }}{% else %}Cash Sale{% endif %}</td></tr>
+      {% if inv.recipient.gstin %}<tr><td>Buyer GST No.</td><td>{{ m.f("recipient.gstin", inv.recipient.gstin) }}</td></tr>{% endif %}</table>
+  </div>
+  {% set has_hsn = inv.line_items[0].hsn_sac is not none %}{% set has_disc = inv.line_items[0].discount is not none %}
+  <table class="it">
+    <tr><th>S.No</th>{% if has_hsn %}<th>HSN</th>{% endif %}<th style="text-align:left">Particulars</th><th>Rate</th><th>Qty</th><th>UoM</th>{% if has_disc %}<th>Disc</th>{% endif %}<th>Tax %</th><th>Taxable Amt</th></tr>
+    {% for i in pg %}{% set l = v.lines[i] %}
+    <tr><td>{{ l.sr }}</td>{% if has_hsn %}<td>{{ m.lf(i, "hsn_sac", l.hsn) }}</td>{% endif %}<td>{{ m.lf(i, "description", l.description) }}</td>
+      <td class="r">{{ m.lf(i, "rate", l.rate) }}</td><td class="r">{{ m.lf(i, "quantity", l.qty) }}</td><td>{{ m.lf(i, "unit", l.unit) }}</td>
+      {% if has_disc %}<td class="r">{{ m.lf(i, "discount", l.discount) }}</td>{% endif %}
+      <td class="r">{{ m.lf(i, "gst_rate", l.gst_rate) }}</td><td class="r">{{ m.lf(i, "taxable_value", l.taxable) }}</td></tr>
+    {% endfor %}
+  </table>
+  <div class="sm">
+    <table class="gsum"><tr><th>GST %</th><th>Taxable</th>{% if v.intra %}<th>CGST</th><th>SGST</th>{% else %}<th>IGST</th>{% endif %}</tr>
+      {% for s in v.gst_summary %}<tr><td>{{ s.rate }}</td><td>{{ s.taxable }}</td>{% if v.intra %}<td>{{ s.cgst }}</td><td>{{ s.sgst }}</td>{% else %}<td>{{ s.igst }}</td>{% endif %}</tr>{% endfor %}</table>
+    <table class="tt">
+      <tr><td>Taxable Value</td><td class="r">{{ m.f("totals.taxable_value", v.taxable) }}</td></tr>
+      {% if v.intra %}<tr><td>Central Tax (CGST)</td><td class="r">{{ m.f("totals.cgst", v.cgst) }}</td></tr><tr><td>State Tax ({{ v.sgst_label }})</td><td class="r">{{ m.f("totals.sgst", v.sgst) }}</td></tr>
+      {% else %}<tr><td>Integrated Tax (IGST)</td><td class="r">{{ m.f("totals.igst", v.igst) }}</td></tr>{% endif %}
+      {% if v.cess %}<tr><td>Compensation Cess</td><td class="r">{{ m.f("totals.cess", v.cess) }}</td></tr>{% endif %}
+      {% if v.round_off %}<tr><td>Rounded Off</td><td class="r">{{ m.f("totals.round_off", v.round_off) }}</td></tr>{% endif %}
+      <tr class="g"><td>Bill Amount</td><td class="r">{{ m.f("totals.grand_total", v.grand) }}</td></tr>
+    </table>
+  </div>
+  {% if inv.totals.amount_in_words %}<div style="margin-top:5px"><b>In Words:</b> {{ m.words(inv) }}</div>{% endif %}
+  <div class="ft">E.&amp;O.E. | Subject to local jurisdiction | Thank you for shopping with us</div>
+</div>
+{% endfor %}
+</body></html>

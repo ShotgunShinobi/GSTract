@@ -1,0 +1,55 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Retail Bill</title>
+<style>
+{{ base_css }}
+body { font-family: "Noto Sans", "DejaVu Sans", sans-serif; font-size: 9px; color: #222; }
+.page { padding: 7mm 8mm; }
+.shop { text-align: center; line-height: 1.4; }
+.shop .nm { font-size: 17px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; }
+.shop .tg { font-size: 8.5px; color: #555; }
+.ttl { text-align: center; margin: 5px 0; font-weight: bold; border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 2px; }
+.row { display: flex; justify-content: space-between; margin: 2px 0; }
+table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+th { border-top: 1px dashed #000; border-bottom: 1px dashed #000; font-size: 8.5px; text-align: left; padding: 2px; }
+td { padding: 2px; font-size: 8.8px; vertical-align: top; }
+.r { text-align: right !important; }
+.tot { width: 60%; margin-left: auto; margin-top: 4px; }
+.tot td { padding: 1.5px 2px; }
+.net td { font-size: 12px; font-weight: bold; border-top: 1px solid #000; border-bottom: 1px double #000; }
+.ty { text-align: center; margin-top: 8px; font-size: 9px; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="shop">
+    <div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+    <div class="tg">{{ m.addr("supplier.address", v.sup_addr_lines) }}<br>Ph: {{ v.phone }}</div>
+    <div>GSTIN: {{ m.f("supplier.gstin", inv.supplier.gstin) }}</div>
+  </div>
+  <div class="ttl">{% if v.lang == "hi" %}कर बीजक / {% elif v.lang == "ta" %}வரி விலைப்பட்டியல் / {% endif %}{{ m.f("invoice_type", v.title) }}</div>
+  <div class="row"><div>Bill No: <b>{{ m.f("invoice_number", inv.invoice_number) }}</b></div><div>Date: {{ m.f("invoice_date", v.date) }} {{ v.time }}</div></div>
+  <div class="row"><div>Customer: {% if inv.recipient.name %}{{ m.f("recipient.name", inv.recipient.name) }}{% else %}-{% endif %}</div>
+    {% if inv.recipient.gstin %}<div>Cust. GSTIN: {{ m.f("recipient.gstin", inv.recipient.gstin) }}</div>{% endif %}</div>
+  {% if v.pos_label %}<div class="row"><div>Place of Supply: {{ m.f("place_of_supply", v.pos_label) }}</div></div>{% endif %}
+  {% set has_hsn = inv.line_items[0].hsn_sac is not none %}{% set has_disc = inv.line_items[0].discount is not none %}
+  <table>
+    <tr><th>#</th><th>Item</th>{% if has_hsn %}<th>HSN</th>{% endif %}<th class="r">Qty</th><th class="r">Rate</th>{% if has_disc %}<th class="r">Disc</th>{% endif %}<th class="r">GST%</th><th class="r">Amount</th></tr>
+    {% for i in pg %}{% set l = v.lines[i] %}
+    <tr><td>{{ l.sr }}</td><td>{{ m.lf(i, "description", l.description) }}</td>{% if has_hsn %}<td>{{ m.lf(i, "hsn_sac", l.hsn) }}</td>{% endif %}
+      <td class="r">{{ m.lf(i, "quantity", l.qty) }} {{ m.lf(i, "unit", l.unit) }}</td><td class="r">{{ m.lf(i, "rate", l.rate) }}</td>
+      {% if has_disc %}<td class="r">{{ m.lf(i, "discount", l.discount) }}</td>{% endif %}
+      <td class="r">{{ m.lf(i, "gst_rate", l.gst_rate) }}</td><td class="r">{{ m.lf(i, "taxable_value", l.taxable) }}</td></tr>
+    {% endfor %}
+  </table>
+  <table class="tot">
+    <tr><td>Sub Total</td><td class="r">{{ m.f("totals.taxable_value", v.taxable) }}</td></tr>
+    {% if v.intra %}<tr><td>CGST</td><td class="r">{{ m.f("totals.cgst", v.cgst) }}</td></tr><tr><td>{{ v.sgst_label }}</td><td class="r">{{ m.f("totals.sgst", v.sgst) }}</td></tr>
+    {% else %}<tr><td>IGST</td><td class="r">{{ m.f("totals.igst", v.igst) }}</td></tr>{% endif %}
+    {% if v.cess %}<tr><td>Cess</td><td class="r">{{ m.f("totals.cess", v.cess) }}</td></tr>{% endif %}
+    {% if v.round_off %}<tr><td>Round Off</td><td class="r">{{ m.f("totals.round_off", v.round_off) }}</td></tr>{% endif %}
+    <tr class="net"><td>NET AMOUNT {{ v.cur }}</td><td class="r">{{ m.f("totals.grand_total", v.grand) }}</td></tr>
+  </table>
+  {% if inv.totals.amount_in_words %}<div style="margin-top:4px">{{ m.words(inv) }}</div>{% endif %}
+  <div class="ty">{% if v.lang == "hi" %}धन्यवाद, फिर पधारें!{% elif v.lang == "ta" %}நன்றி, மீண்டும் வருக!{% else %}Thank you! Visit again.{% endif %}<br>Goods once sold will not be taken back.</div>
+</div>
+{% endfor %}
+</body></html>

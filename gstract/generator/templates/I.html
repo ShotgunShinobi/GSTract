@@ -1,0 +1,50 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Bill</title>
+<style>
+{{ base_css }}
+body { font-family: "Noto Sans Mono", "DejaVu Sans Mono", monospace; font-size: 8.4px; color: #111; }
+.page { padding: 3mm 2.5mm 5mm; }
+.c { text-align: center; }
+.nm { font-size: 11.5px; font-weight: bold; text-transform: uppercase; }
+.eq { border-top: 1px solid #000; border-bottom: 1px solid #000; height: 2px; margin: 3px 0; }
+.ln { border-top: 1px dotted #000; margin: 2px 0; }
+.kv { display: flex; justify-content: space-between; }
+.tb { width: 100%; border-collapse: collapse; }
+.tb td { padding: 1px 0; vertical-align: top; }
+.r { text-align: right; }
+.tot { font-size: 11px; font-weight: bold; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="c"><div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+    {% if inv.supplier.address %}<div>{{ m.addr("supplier.address", v.sup_addr_lines) }}</div>{% endif %}
+    <div>GSTIN {{ m.f("supplier.gstin", inv.supplier.gstin) }}</div></div>
+  <div class="eq"></div>
+  <div class="kv"><span>Bill No {{ m.f("invoice_number", inv.invoice_number) }}</span><span>{% if v.food %}Tbl {{ v.table_no }}{% endif %}</span></div>
+  <div class="kv"><span>Dt {{ m.f("invoice_date", v.date) }}</span><span>{{ v.time }}</span></div>
+  {% if inv.recipient.name %}<div>Guest: {{ m.f("recipient.name", inv.recipient.name) }}</div>{% endif %}
+  {% if inv.recipient.gstin %}<div>GSTIN: {{ m.f("recipient.gstin", inv.recipient.gstin) }}</div>{% endif %}
+  <div class="ln"></div>
+  <table class="tb"><tr><td>Item</td><td class="r">Qty</td><td class="r">Rate</td><td class="r">Amt</td></tr></table>
+  <div class="ln"></div>
+  <table class="tb">
+  {% for i in pg %}{% set l = v.lines[i] %}
+    <tr><td colspan="4">{{ m.lf(i, "description", l.description) }}{% if l.hsn %} ({{ m.lf(i, "hsn_sac", l.hsn) }}){% endif %} @{{ m.lf(i, "gst_rate", l.gst_rate) }}%</td></tr>
+    <tr><td></td><td class="r">{{ m.lf(i, "quantity", l.qty) }}</td><td class="r">{{ m.lf(i, "rate", l.rate) }}</td><td class="r">{{ m.lf(i, "taxable_value", l.taxable) }}</td></tr>
+    {% if l.discount %}<tr><td colspan="3" class="r">less disc</td><td class="r">{{ m.lf(i, "discount", l.discount) }}</td></tr>{% endif %}
+  {% endfor %}
+  </table>
+  <div class="ln"></div>
+  <div class="kv"><span>Sub Total</span><span>{{ m.f("totals.taxable_value", v.taxable) }}</span></div>
+  {% if v.intra %}<div class="kv"><span>CGST</span><span>{{ m.f("totals.cgst", v.cgst) }}</span></div>
+  <div class="kv"><span>{{ v.sgst_label }}</span><span>{{ m.f("totals.sgst", v.sgst) }}</span></div>
+  {% else %}<div class="kv"><span>IGST</span><span>{{ m.f("totals.igst", v.igst) }}</span></div>{% endif %}
+  {% if v.cess %}<div class="kv"><span>Cess</span><span>{{ m.f("totals.cess", v.cess) }}</span></div>{% endif %}
+  {% if v.round_off %}<div class="kv"><span>Round off</span><span>{{ m.f("totals.round_off", v.round_off) }}</span></div>{% endif %}
+  <div class="eq"></div>
+  <div class="kv tot"><span>NET {{ v.cur }}</span><span>{{ m.f("totals.grand_total", v.grand) }}</span></div>
+  <div class="eq"></div>
+  <div class="c">{% if v.lang == "ta" %}நன்றி! மீண்டும் வருக{% elif v.lang == "hi" %}धन्यवाद! फिर आइए{% else %}Thank you! Have a nice day{% endif %}</div>
+</div>
+{% endfor %}
+</body></html>

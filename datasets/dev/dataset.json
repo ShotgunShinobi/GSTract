@@ -1,0 +1,11 @@
+{
+  "name": "dev",
+  "version": "dev-v1",
+  "generator_version": "gen-v1",
+  "documents": 300,
+  "pages": 308,
+  "manifest_sha256": "f4fa0f4c0cfeeed8cffa6d5a09ebea7266c50f6d5307b345430e2f4bba241756",
+  "frozen": true,
+  "created": "2026-12-15",
+  "build_command": "gstract generate --split dev"
+}

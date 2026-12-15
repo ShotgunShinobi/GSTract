@@ -1,0 +1,77 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Kar Beejak {{ inv.invoice_number }}</title>
+<style>
+{{ base_css }}
+body { font-family: "Noto Sans", "Lohit Devanagari", "Noto Sans Devanagari", sans-serif; font-size: 10px; color: #1a1a1a; }
+.page { padding: 0 0 8mm; }
+.band { background: {{ v.accent }}; color: #fff; padding: 9mm 12mm 6mm; display: flex; justify-content: space-between; }
+.band .nm { font-size: 20px; font-weight: bold; }
+.band .ttl { text-align: right; font-size: 15px; font-weight: bold; }
+.band .ttl small { display: block; font-size: 9px; font-weight: normal; }
+.body { padding: 5mm 12mm 0; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 12px; margin-bottom: 6px; }
+.grid div { border-bottom: 1px dotted #999; padding: 2px 0; }
+.l { color: #555; font-size: 8.5px; display: block; }
+.box { border: 1px solid #bbb; border-radius: 4px; padding: 5px 7px; margin-bottom: 6px; line-height: 1.5; }
+.two { display: flex; gap: 8px; } .two .box { flex: 1; }
+table.it { width: 100%; border-collapse: collapse; margin-top: 4px; }
+table.it th { border-bottom: 2px solid {{ v.accent }}; font-size: 8.5px; text-align: left; padding: 3px 2px; }
+table.it td { border-bottom: 1px solid #ddd; padding: 4px 2px; font-size: 9.2px; }
+.r { text-align: right !important; }
+.sum { width: 46%; margin-left: auto; margin-top: 6px; border-collapse: collapse; }
+.sum td { padding: 3px 4px; } .sum .g td { border-top: 2px solid #333; font-weight: bold; font-size: 12px; }
+.wd { margin-top: 6px; padding: 5px 7px; background: #f4f4f4; }
+.ft { margin-top: 14px; display: flex; justify-content: space-between; font-size: 9px; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="band">
+    <div><div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+      <div>{{ m.addr("supplier.address", v.sup_addr_lines) }}</div></div>
+    <div class="ttl">कर बीजक / {{ m.f("invoice_type", v.title) }}<small>मूल प्रति / Original</small></div>
+  </div>
+  <div class="body">
+  <div class="grid">
+    <div><span class="l">जीएसटीआईएन / GSTIN</span>{{ m.f("supplier.gstin", inv.supplier.gstin) }}</div>
+    <div><span class="l">बीजक संख्या / Invoice No.</span><b>{{ m.f("invoice_number", inv.invoice_number) }}</b></div>
+    <div><span class="l">दिनांक / Date</span>{{ m.f("invoice_date", v.date) }}</div>
+    <div><span class="l">राज्य कोड / State Code</span>{{ m.f("supplier.state_code", inv.supplier.state_code) }} ({{ v.sup_state_name }})</div>
+    <div><span class="l">आपूर्ति का स्थान / Place of Supply</span>{{ m.f("place_of_supply", v.pos_label) }}</div>
+    <div><span class="l">रिवर्स चार्ज / Reverse Charge</span>{{ m.f("reverse_charge", v.rc) }}</div>
+  </div>
+  <div class="two">
+    <div class="box"><span class="l">प्राप्तकर्ता / Bill To</span>
+      <b>{{ m.f("recipient.name", inv.recipient.name) }}</b><br>{{ m.addr("recipient.address", v.rec_addr_lines) }}<br>
+      GSTIN: {{ m.f("recipient.gstin", inv.recipient.gstin) }} &nbsp; State Code: {{ m.f("recipient.state_code", inv.recipient.state_code) }}</div>
+    <div class="box"><span class="l">बैंक विवरण / Bank Details</span>{{ v.bank.name }}<br>A/c: {{ v.bank.acct }}<br>IFSC: {{ v.bank.ifsc }}</div>
+  </div>
+  {% set has_hsn = inv.line_items[0].hsn_sac is not none %}{% set has_disc = inv.line_items[0].discount is not none %}
+  <table class="it">
+    <tr><th>क्र.</th><th>विवरण / Description</th>{% if has_hsn %}<th>HSN</th>{% endif %}<th class="r">मात्रा / Qty</th><th>इकाई</th>
+      <th class="r">दर / Rate</th>{% if has_disc %}<th class="r">छूट / Disc</th>{% endif %}<th class="r">कर योग्य / Taxable</th><th class="r">GST %</th>
+      {% if v.intra %}<th class="r">CGST</th><th class="r">{{ v.sgst_label }}</th>{% else %}<th class="r">IGST</th>{% endif %}{% if inv.totals.cess is not none %}<th class="r">उपकर / Cess</th>{% endif %}</tr>
+    {% for i in pg %}{% set l = v.lines[i] %}
+    <tr><td>{{ l.sr }}</td><td>{{ m.lf(i, "description", l.description) }}</td>{% if has_hsn %}<td>{{ m.lf(i, "hsn_sac", l.hsn) }}</td>{% endif %}
+      <td class="r">{{ m.lf(i, "quantity", l.qty) }}</td><td>{{ m.lf(i, "unit", l.unit) }}</td><td class="r">{{ m.lf(i, "rate", l.rate) }}</td>
+      {% if has_disc %}<td class="r">{{ m.lf(i, "discount", l.discount) }}</td>{% endif %}
+      <td class="r">{{ m.lf(i, "taxable_value", l.taxable) }}</td><td class="r">{{ m.lf(i, "gst_rate", l.gst_rate) }}%</td>
+      {% if v.intra %}<td class="r">{{ m.lf(i, "cgst", l.cgst) }}</td><td class="r">{{ m.lf(i, "sgst", l.sgst) }}</td>
+      {% else %}<td class="r">{{ m.lf(i, "igst", l.igst) }}</td>{% endif %}
+      {% if inv.totals.cess is not none %}<td class="r">{% if l.cess %}{{ m.lf(i, "cess", l.cess) }}{% else %}-{% endif %}</td>{% endif %}</tr>
+    {% endfor %}
+  </table>
+  <table class="sum">
+    <tr><td>कर योग्य राशि / Taxable Amount</td><td class="r">{{ m.f("totals.taxable_value", v.taxable) }}</td></tr>
+    {% if v.intra %}<tr><td>केंद्रीय कर / CGST</td><td class="r">{{ m.f("totals.cgst", v.cgst) }}</td></tr>
+    <tr><td>राज्य कर / {{ v.sgst_label }}</td><td class="r">{{ m.f("totals.sgst", v.sgst) }}</td></tr>
+    {% else %}<tr><td>एकीकृत कर / IGST</td><td class="r">{{ m.f("totals.igst", v.igst) }}</td></tr>{% endif %}
+    {% if v.cess %}<tr><td>उपकर / Cess</td><td class="r">{{ m.f("totals.cess", v.cess) }}</td></tr>{% endif %}
+    {% if v.round_off %}<tr><td>पूर्णांकन / Round Off</td><td class="r">{{ m.f("totals.round_off", v.round_off) }}</td></tr>{% endif %}
+    <tr class="g"><td>कुल / Total {{ v.cur }}</td><td class="r">{{ m.f("totals.grand_total", v.grand) }}</td></tr>
+  </table>
+  {% if inv.totals.amount_in_words %}<div class="wd">शब्दों में / In words: {{ m.words(inv) }}</div>{% endif %}
+  <div class="ft"><div>धन्यवाद! Thank you for your business.</div><div>कृते {{ inv.supplier.name }}<br><br>अधिकृत हस्ताक्षरकर्ता / Authorised Signatory</div></div>
+  </div>
+</div>
+{% endfor %}
+</body></html>

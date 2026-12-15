@@ -1,0 +1,73 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Vari Vilaippattiyal {{ inv.invoice_number }}</title>
+<style>
+{{ base_css }}
+body { font-family: "Noto Sans", "Lohit Tamil", "Noto Sans Tamil", sans-serif; font-size: 9.5px; color: #222; }
+.page { display: flex; }
+.side { width: 58mm; background: #f2f4f7; padding: 10mm 5mm; box-sizing: border-box; border-right: 3px solid {{ v.accent }}; line-height: 1.5; }
+.side .blk { margin-bottom: 9px; }
+.side .k { font-size: 8px; color: #666; display: block; text-transform: uppercase; }
+.side .v { font-size: 10.5px; font-weight: 600; }
+.main { flex: 1; padding: 10mm 8mm 8mm 7mm; }
+.main .nm { font-size: 18px; font-weight: 700; color: {{ v.accent }}; }
+.ttl { font-size: 22px; font-weight: 300; letter-spacing: 1px; margin: 6px 0 8px; color: #444; }
+.ttl small { font-size: 10px; display: block; letter-spacing: 0; }
+.cards { display: flex; gap: 8px; margin-bottom: 8px; } .cards div { flex: 1; border-top: 2px solid {{ v.accent }}; padding-top: 3px; line-height: 1.45; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 8px; color: #555; border-bottom: 1px solid #333; padding: 3px 2px; }
+td { padding: 4px 2px; border-bottom: 1px solid #e3e3e3; font-size: 9px; }
+.r { text-align: right !important; }
+.totals { margin-top: 8px; margin-left: auto; width: 62%; }
+.totals div { display: flex; justify-content: space-between; padding: 2px 0; }
+.totals .g { border-top: 2px solid {{ v.accent }}; font-size: 13px; font-weight: 700; margin-top: 3px; padding-top: 4px; }
+.wd { margin-top: 8px; font-style: italic; }
+.note { margin-top: 14px; font-size: 8px; color: #666; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page">
+  <div class="side">
+    <div class="blk"><span class="k">விலைப்பட்டியல் எண் / Invoice #</span><span class="v">{{ m.f("invoice_number", inv.invoice_number) }}</span></div>
+    <div class="blk"><span class="k">தேதி / Date</span><span class="v">{{ m.f("invoice_date", v.date) }}</span></div>
+    <div class="blk"><span class="k">வழங்கல் இடம் / Place of supply</span><span class="v">{{ m.f("place_of_supply", v.pos_label) }}</span></div>
+    <div class="blk"><span class="k">எதிர் கட்டணம் / Reverse charge</span><span class="v">{{ m.f("reverse_charge", v.rc) }}</span></div>
+    <div class="blk"><span class="k">எங்கள் GSTIN / Our GSTIN</span><span class="v">{{ m.f("supplier.gstin", inv.supplier.gstin) }}</span></div>
+    <div class="blk"><span class="k">மாநில குறியீடு / State code</span><span class="v">{{ m.f("supplier.state_code", inv.supplier.state_code) }}</span></div>
+    <div class="blk"><span class="k">வங்கி / Bank</span>{{ v.bank.name }}<br>{{ v.bank.acct }}<br>{{ v.bank.ifsc }}</div>
+  </div>
+  <div class="main">
+    <div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+    <div>{{ m.addr("supplier.address", v.sup_addr_lines) }}</div>
+    <div class="ttl">வரி விலைப்பட்டியல்<small>{{ m.f("invoice_type", v.title|title) }}</small></div>
+    <div class="cards">
+      <div><b>பெறுநர் / Billed to</b><br>{{ m.f("recipient.name", inv.recipient.name) }}<br>{{ m.addr("recipient.address", v.rec_addr_lines) }}</div>
+      <div><b>GSTIN</b><br>{{ m.f("recipient.gstin", inv.recipient.gstin) }}<br><b>State code</b> {{ m.f("recipient.state_code", inv.recipient.state_code) }}</div>
+    </div>
+    {% set has_hsn = inv.line_items[0].hsn_sac is not none %}{% set has_disc = inv.line_items[0].discount is not none %}
+    <table>
+      <tr><th>விவரம் / Item</th>{% if has_hsn %}<th>HSN/SAC</th>{% endif %}<th class="r">அளவு / Qty</th><th class="r">விலை / Price</th>
+        {% if has_disc %}<th class="r">தள்ளுபடி</th>{% endif %}<th class="r">Taxable</th><th class="r">GST</th>
+        {% if v.intra %}<th class="r">CGST</th><th class="r">{{ v.sgst_label }}</th>{% else %}<th class="r">IGST</th>{% endif %}{% if inv.totals.cess is not none %}<th class="r">செஸ் / Cess</th>{% endif %}</tr>
+      {% for i in pg %}{% set l = v.lines[i] %}
+      <tr><td>{{ m.lf(i, "description", l.description) }}</td>{% if has_hsn %}<td>{{ m.lf(i, "hsn_sac", l.hsn) }}</td>{% endif %}
+        <td class="r">{{ m.lf(i, "quantity", l.qty) }} {{ m.lf(i, "unit", l.unit) }}</td><td class="r">{{ m.lf(i, "rate", l.rate) }}</td>
+        {% if has_disc %}<td class="r">{{ m.lf(i, "discount", l.discount) }}</td>{% endif %}
+        <td class="r">{{ m.lf(i, "taxable_value", l.taxable) }}</td><td class="r">{{ m.lf(i, "gst_rate", l.gst_rate) }}%</td>
+        {% if v.intra %}<td class="r">{{ m.lf(i, "cgst", l.cgst) }}</td><td class="r">{{ m.lf(i, "sgst", l.sgst) }}</td>
+        {% else %}<td class="r">{{ m.lf(i, "igst", l.igst) }}</td>{% endif %}
+        {% if inv.totals.cess is not none %}<td class="r">{% if l.cess %}{{ m.lf(i, "cess", l.cess) }}{% else %}-{% endif %}</td>{% endif %}</tr>
+      {% endfor %}
+    </table>
+    <div class="totals">
+      <div><span>மொத்த மதிப்பு / Taxable value</span><span>{{ v.cur }} {{ m.f("totals.taxable_value", v.taxable) }}</span></div>
+      {% if v.intra %}<div><span>CGST</span><span>{{ m.f("totals.cgst", v.cgst) }}</span></div><div><span>{{ v.sgst_label }}</span><span>{{ m.f("totals.sgst", v.sgst) }}</span></div>
+      {% else %}<div><span>IGST</span><span>{{ m.f("totals.igst", v.igst) }}</span></div>{% endif %}
+      {% if v.cess %}<div><span>Cess</span><span>{{ m.f("totals.cess", v.cess) }}</span></div>{% endif %}
+      {% if v.round_off %}<div><span>முழுமையாக்கல் / Rounding</span><span>{{ m.f("totals.round_off", v.round_off) }}</span></div>{% endif %}
+      <div class="g"><span>செலுத்த வேண்டியது / Amount due</span><span>{{ v.cur }} {{ m.f("totals.grand_total", v.grand) }}</span></div>
+    </div>
+    {% if inv.totals.amount_in_words %}<div class="wd">{{ m.words(inv) }}</div>{% endif %}
+    <div class="note">இது கணினி உருவாக்கிய விலைப்பட்டியல் / This is a computer generated invoice.</div>
+  </div>
+</div>
+{% endfor %}
+</body></html>

@@ -1,0 +1,11 @@
+{
+  "name": "smoke",
+  "version": "smoke-v1",
+  "generator_version": "gen-v1",
+  "documents": 50,
+  "pages": 52,
+  "manifest_sha256": "f89d9a4d7af43a842cb2ca7bc056e0067cc2ba5bc51387ee131a94bd927cecae",
+  "frozen": true,
+  "created": "2026-12-15",
+  "build_command": "gstract generate --split smoke --n 50"
+}

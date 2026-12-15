@@ -1,0 +1,54 @@
+{% import "_m.html" as m %}<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Cash Memo</title>
+<style>
+{{ base_css }}
+body { font-family: "DejaVu Sans", sans-serif; font-size: 9px; color: #23308a; }
+.page { padding: 6mm 7mm; background: #eef3fb; }
+.dup { position: absolute; top: 34mm; left: 20mm; font-size: 46px; color: rgba(35,48,138,0.08); transform: rotate(-25deg); font-weight: bold; }
+.hd { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #23308a; padding-bottom: 3px; }
+.hd .nm { font-size: 16px; font-weight: bold; font-family: "DejaVu Serif", serif; }
+.box { border: 1px solid #23308a; padding: 1px 6px; font-weight: bold; }
+.hw { font-family: "Comic Neue", cursive; font-style: italic; font-weight: bold; color: #0d1652; font-size: 12px; display: inline-block; text-shadow: 0 0 1px rgba(13,22,82,0.55); }
+.f { display: flex; gap: 5px; margin: 4px 0; align-items: baseline; } .f .u { flex: 1; border-bottom: 1px solid #23308a; }
+table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+th { border: 1px solid #23308a; font-size: 8px; padding: 2px; background: rgba(35,48,138,0.06); }
+td { border: 1px solid #23308a; height: 18px; padding: 0 3px; }
+.r { text-align: right; }
+.sig { display: flex; justify-content: space-between; margin-top: 12px; }
+</style></head><body>
+{% for pg in v.pages %}
+<div class="page"><div class="dup">DUPLICATE</div>
+  <div class="hd"><div><div class="nm">{{ m.f("supplier.name", inv.supplier.name) }}</div>
+    <div>{{ m.addr("supplier.address", v.sup_addr_lines) }}</div><div>GSTIN : {{ m.f("supplier.gstin", inv.supplier.gstin) }}</div></div>
+    <div style="text-align:right"><div class="box">CASH / CREDIT MEMO</div><div style="margin-top:3px">{{ m.f("invoice_type", v.title|title) }}</div></div></div>
+  <div class="f"><span>Memo No.</span><span class="u"><span class="hw">{{ m.f("invoice_number", inv.invoice_number) }}</span></span>
+    <span>Dated</span><span class="u"><span class="hw" style="transform:rotate({{ v.jitter[4] }}deg)">{{ m.f("invoice_date", v.date) }}</span></span></div>
+  <div class="f"><span>Name</span><span class="u">{% if inv.recipient.name %}<span class="hw">{{ m.f("recipient.name", inv.recipient.name) }}</span>{% endif %}</span></div>
+  {% if inv.recipient.gstin %}<div class="f"><span>Party GSTIN</span><span class="u"><span class="hw">{{ m.f("recipient.gstin", inv.recipient.gstin) }}</span></span></div>{% endif %}
+  {% set has_hsn = inv.line_items[0].hsn_sac is not none %}{% set has_disc = inv.line_items[0].discount is not none %}
+  <table>
+    <tr><th>Qty</th><th>Description</th>{% if has_hsn %}<th>HSN Code</th>{% endif %}<th>Rate</th>{% if has_disc %}<th>Disc</th>{% endif %}<th>Tax</th><th>Amount Rs.</th></tr>
+    {% for i in pg %}{% set l = v.lines[i] %}
+    <tr><td class="r"><span class="hw">{{ m.lf(i, "quantity", l.qty) }} {{ m.lf(i, "unit", l.unit) }}</span></td>
+      <td><span class="hw" style="transform:rotate({{ l.rot }}deg)">{{ m.lf(i, "description", l.description) }}</span></td>
+      {% if has_hsn %}<td><span class="hw">{{ m.lf(i, "hsn_sac", l.hsn) }}</span></td>{% endif %}
+      <td class="r"><span class="hw">{{ m.lf(i, "rate", l.rate) }}</span></td>{% if has_disc %}<td class="r"><span class="hw">{{ m.lf(i, "discount", l.discount) }}</span></td>{% endif %}
+      <td class="r"><span class="hw">{{ m.lf(i, "gst_rate", l.gst_rate) }}%</span></td>
+      <td class="r"><span class="hw">{{ m.lf(i, "taxable_value", l.taxable) }}</span></td></tr>
+    {% endfor %}
+    {% for _ in range(7 - pg|length) %}<tr><td></td><td></td>{% if has_hsn %}<td></td>{% endif %}<td></td>{% if has_disc %}<td></td>{% endif %}<td></td><td></td></tr>{% endfor %}
+  </table>
+  <table style="width:55%;margin-left:auto">
+    <tr><td>Sub-Total</td><td class="r"><span class="hw">{{ m.f("totals.taxable_value", v.taxable) }}</span></td></tr>
+    {% if v.intra %}<tr><td>C.G.S.T.</td><td class="r"><span class="hw">{{ m.f("totals.cgst", v.cgst) }}</span></td></tr>
+    <tr><td>S.G.S.T.</td><td class="r"><span class="hw">{{ m.f("totals.sgst", v.sgst) }}</span></td></tr>
+    {% else %}<tr><td>I.G.S.T.</td><td class="r"><span class="hw">{{ m.f("totals.igst", v.igst) }}</span></td></tr>{% endif %}
+    {% if v.cess %}<tr><td>Cess</td><td class="r"><span class="hw">{{ m.f("totals.cess", v.cess) }}</span></td></tr>{% endif %}
+    {% if v.round_off %}<tr><td>R. Off</td><td class="r"><span class="hw">{{ m.f("totals.round_off", v.round_off) }}</span></td></tr>{% endif %}
+    <tr><td><b>TOTAL {{ v.cur }}</b></td><td class="r"><span class="hw" style="font-size:14px;transform:rotate({{ v.jitter[5] }}deg)">{{ m.f("totals.grand_total", v.grand) }}</span></td></tr>
+  </table>
+  {% if inv.totals.amount_in_words %}<div class="f"><span>Rs. (in words)</span><span class="u"><span class="hw" style="font-size:10.5px">{{ m.words(inv) }}</span></span></div>{% endif %}
+  <div class="sig"><span>Receiver's Sign.</span><span>For {{ inv.supplier.name }}</span></div>
+</div>
+{% endfor %}
+</body></html>
