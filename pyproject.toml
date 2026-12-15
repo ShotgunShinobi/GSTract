@@ -51,7 +51,7 @@ gstract = "gstract.cli:main"
 include = ["gstract*"]
 
 [tool.setuptools.package-data]
-gstract = ["generator/templates/*.html", "generator/templates/*.css", "prompts/*.md", "config/*.yaml", "config/*.pem"]
+gstract = ["generator/templates/*.html", "generator/templates/*.css", "prompts/*.md", "config/*.yaml", "config/irp_keys/*.pem", "config/irp_keys/*.md"]
 
 [tool.ruff]
 line-length = 110

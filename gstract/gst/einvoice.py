@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -23,8 +24,10 @@ from pathlib import Path
 import jwt
 from cryptography.hazmat.primitives import serialization
 
-KEYS_DIR = Path(__file__).resolve().parent.parent / "config" / "irp_keys"
-SYNTHETIC_PRIVATE_KEY = KEYS_DIR / "synthetic_irp_private.pem"
+PACKAGE_KEYS_DIR = Path(__file__).resolve().parent.parent / "config" / "irp_keys"
+# Public keys tried by R9. GSTRACT_IRP_KEYS_DIR points at a folder of real IRP public keys in deployment.
+KEYS_DIR = Path(os.environ.get("GSTRACT_IRP_KEYS_DIR") or PACKAGE_KEYS_DIR)
+SYNTHETIC_PRIVATE_KEY = PACKAGE_KEYS_DIR / "synthetic_irp_private.pem"  # the generator always signs with this
 
 DOC_TYPES = {"tax_invoice": "INV", "credit_note": "CRN", "bill_of_supply": "INV"}
 
@@ -116,7 +119,7 @@ def ensure_synthetic_key() -> None:
         return
     from cryptography.hazmat.primitives.asymmetric import rsa
 
-    KEYS_DIR.mkdir(parents=True, exist_ok=True)
+    PACKAGE_KEYS_DIR.mkdir(parents=True, exist_ok=True)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     SYNTHETIC_PRIVATE_KEY.write_bytes(
         key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
