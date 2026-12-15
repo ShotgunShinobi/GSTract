@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+# generated data, run outputs and local state (datasets/ keeps only manifests)
+var/
+data/
+runs/
+.env

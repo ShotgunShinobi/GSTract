@@ -1,0 +1,214 @@
+# GST rate table, keyed by invoice date and HSN/SAC prefix.
+#
+# Regimes: the main slabs were 5, 12, 18 and 28% before 22 Sep 2025, and
+# 5, 18 and 40% from that date (Zoho Books, "GST rate change 2025").
+# Rule R5 accepts a line's rate when it is in `rates[regime]` for the line's
+# HSN prefix; rates[regime] may hold several values where the rate depends on
+# price (textiles, footwear). Cess applies only where listed.
+#
+# The catalog doubles as the generator's item list: description, unit and a
+# price range in rupees. Rates here are a simplified, documented subset for a
+# synthetic benchmark, not tax advice.
+
+regimes:
+  - id: pre_2025_09_22
+    start: 2017-07-01
+    end: 2025-09-21
+    slabs: [0, 0.25, 3, 5, 12, 18, 28]
+  - id: from_2025_09_22
+    start: 2025-09-22
+    end: null
+    slabs: [0, 0.25, 3, 5, 18, 40]
+
+catalog:
+  # ---- goods -------------------------------------------------------------
+  - hsn: "73269099"
+    description: Stainless steel kitchen rack
+    description_hi: स्टेनलेस स्टील किचन रैक
+    description_ta: எஃகு சமையலறை அடுக்கு
+    unit: NOS
+    price: [450, 2400]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  - hsn: "73239310"
+    description: Stainless steel pressure cooker 5L
+    description_hi: स्टेनलेस स्टील प्रेशर कुकर 5 लीटर
+    description_ta: எஃகு பிரஷர் குக்கர் 5லி
+    unit: NOS
+    price: [1200, 3800]
+    rates: {pre_2025_09_22: [12], from_2025_09_22: [5]}
+  - hsn: "63041990"
+    description: Cotton bedsheet double
+    description_hi: सूती चादर डबल
+    description_ta: பருத்தி படுக்கை விரிப்பு
+    unit: PCS
+    price: [350, 2200]
+    price_dependent: {threshold: 1000, below: 5, above: 12, regime: pre_2025_09_22}
+    rates: {pre_2025_09_22: [5, 12], from_2025_09_22: [5]}
+  - hsn: "10063020"
+    description: Basmati rice 25 kg bag (branded)
+    description_hi: बासमती चावल 25 किलो
+    description_ta: பாஸ்மதி அரிசி 25 கிலோ
+    unit: BAG
+    price: [1800, 3200]
+    rates: {pre_2025_09_22: [5], from_2025_09_22: [5]}
+  - hsn: "22011010"
+    description: Packaged drinking water 20L jar
+    description_hi: पैकेज्ड पेयजल 20 लीटर
+    description_ta: குடிநீர் 20லி கேன்
+    unit: JAR
+    price: [40, 120]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [5]}
+  - hsn: "04059020"
+    description: Pure cow ghee 1 kg
+    description_hi: शुद्ध गाय घी 1 किलो
+    description_ta: பசு நெய் 1 கிலோ
+    unit: KGS
+    price: [520, 780]
+    rates: {pre_2025_09_22: [12], from_2025_09_22: [5]}
+  - hsn: "21069099"
+    description: Namkeen bhujia 400 g
+    description_hi: नमकीन भुजिया 400 ग्राम
+    description_ta: நம்கீன் புஜியா 400 கி
+    unit: PKT
+    price: [60, 140]
+    rates: {pre_2025_09_22: [12], from_2025_09_22: [5]}
+  - hsn: "33061020"
+    description: Toothpaste 150 g
+    description_hi: टूथपेस्ट 150 ग्राम
+    description_ta: பற்பசை 150 கி
+    unit: PCS
+    price: [70, 160]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [5]}
+  - hsn: "34011190"
+    description: Bath soap 4x100 g pack
+    description_hi: नहाने का साबुन 4x100 ग्राम
+    description_ta: குளியல் சோப்பு 4x100 கி
+    unit: PKT
+    price: [90, 260]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [5]}
+  - hsn: "84713010"
+    description: Laptop 14 inch i5 16GB
+    description_hi: लैपटॉप 14 इंच
+    description_ta: மடிக்கணினி 14 அங்குலம்
+    unit: NOS
+    price: [42000, 78000]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  - hsn: "85287217"
+    description: LED television 43 inch
+    description_hi: एलईडी टेलीविजन 43 इंच
+    description_ta: எல்இடி தொலைக்காட்சி 43 அங்குலம்
+    unit: NOS
+    price: [21000, 36000]
+    rates: {pre_2025_09_22: [28], from_2025_09_22: [18]}
+  - hsn: "84151010"
+    description: Split air conditioner 1.5 ton
+    description_hi: स्प्लिट एयर कंडीशनर 1.5 टन
+    description_ta: ஸ்ப்ளிட் ஏசி 1.5 டன்
+    unit: NOS
+    price: [29000, 46000]
+    rates: {pre_2025_09_22: [28], from_2025_09_22: [18]}
+  - hsn: "25232930"
+    description: OPC 53 grade cement 50 kg
+    description_hi: सीमेंट 50 किलो
+    description_ta: சிமெண்ட் 50 கிலோ
+    unit: BAG
+    price: [330, 440]
+    rates: {pre_2025_09_22: [28], from_2025_09_22: [18]}
+  - hsn: "22021010"
+    description: Aerated soft drink 2 L
+    description_hi: कोल्ड ड्रिंक 2 लीटर
+    description_ta: குளிர்பானம் 2 லி
+    unit: BTL
+    price: [80, 110]
+    rates: {pre_2025_09_22: [28], from_2025_09_22: [40]}
+    cess: {pre_2025_09_22: 12}
+  - hsn: "87120010"
+    description: Bicycle 26 inch
+    description_hi: साइकिल 26 इंच
+    description_ta: மிதிவண்டி 26 அங்குலம்
+    unit: NOS
+    price: [5200, 11000]
+    rates: {pre_2025_09_22: [12], from_2025_09_22: [5]}
+  - hsn: "48202000"
+    description: Exercise notebook 172 pages
+    description_hi: अभ्यास पुस्तिका 172 पेज
+    description_ta: பயிற்சி நோட்டு 172 பக்கம்
+    unit: NOS
+    price: [30, 75]
+    rates: {pre_2025_09_22: [12], from_2025_09_22: [0]}
+  - hsn: "07020000"
+    description: Fresh tomatoes
+    description_hi: ताज़े टमाटर
+    description_ta: புதிய தக்காளி
+    unit: KGS
+    price: [20, 60]
+    rates: {pre_2025_09_22: [0], from_2025_09_22: [0]}
+  - hsn: "04012000"
+    description: Fresh milk (loose)
+    description_hi: ताज़ा दूध
+    description_ta: பால்
+    unit: LTR
+    price: [48, 68]
+    rates: {pre_2025_09_22: [0], from_2025_09_22: [0]}
+  - hsn: "64039990"
+    description: Leather shoes
+    description_hi: चमड़े के जूते
+    description_ta: தோல் காலணி
+    unit: PRS
+    price: [700, 2400]
+    price_dependent: {threshold: 1000, below: 5, above: 12, regime: pre_2025_09_22}
+    rates: {pre_2025_09_22: [5, 12], from_2025_09_22: [5]}
+  - hsn: "39241090"
+    description: Plastic water bottle 1 L
+    description_hi: प्लास्टिक पानी की बोतल 1 लीटर
+    description_ta: பிளாஸ்டிக் தண்ணீர் பாட்டில் 1லி
+    unit: NOS
+    price: [60, 220]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [5]}
+  - hsn: "94036000"
+    description: Wooden office table
+    description_hi: लकड़ी की ऑफिस टेबल
+    description_ta: மர அலுவலக மேசை
+    unit: NOS
+    price: [4500, 16000]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  - hsn: "85044010"
+    description: UPS 1 kVA
+    description_hi: यूपीएस 1 केवीए
+    description_ta: யுபிஎஸ் 1 கேவிஏ
+    unit: NOS
+    price: [3800, 7200]
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  # ---- services (SAC) ----------------------------------------------------
+  - hsn: "998313"
+    description: IT consulting services
+    description_hi: आईटी परामर्श सेवाएँ
+    description_ta: தகவல் தொழில்நுட்ப ஆலோசனை சேவை
+    unit: HRS
+    price: [1500, 4500]
+    service: true
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  - hsn: "998719"
+    description: Annual maintenance of equipment
+    description_hi: उपकरण का वार्षिक रखरखाव
+    description_ta: உபகரண வருடாந்திர பராமரிப்பு
+    unit: NOS
+    price: [2500, 18000]
+    service: true
+    rates: {pre_2025_09_22: [18], from_2025_09_22: [18]}
+  - hsn: "996511"
+    description: Road freight (GTA) services
+    description_hi: सड़क माल परिवहन सेवाएँ
+    description_ta: சாலை சரக்கு போக்குவரத்து சேவை
+    unit: TRP
+    price: [3500, 26000]
+    service: true
+    rates: {pre_2025_09_22: [5, 12], from_2025_09_22: [5, 18]}
+  - hsn: "996331"
+    description: Restaurant service (food and beverages)
+    description_hi: भोजनालय सेवा
+    description_ta: உணவக சேவை
+    unit: NOS
+    price: [180, 2400]
+    service: true
+    rates: {pre_2025_09_22: [5], from_2025_09_22: [5]}
