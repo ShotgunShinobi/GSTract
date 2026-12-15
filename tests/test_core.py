@@ -345,3 +345,51 @@ def test_reducto_citations_become_evidence():
     assert out.fields["invoice_number"].confidence == pytest.approx(0.97)
     assert out.fields["totals.grand_total"].confidence == 0.5
     assert out.fields["line_items[0].description"].value == "Soap"
+
+
+def test_finetune_example_round_trips_through_the_s2_reader(renderer, tmp_path):
+    """S5 training answers must use the coordinates S2/S5 inference reads, also on a skewed scan."""
+    import cv2
+    import pypdfium2 as pdfium
+
+    from gstract.finetune import example
+    from gstract.strategies.llm import answer_to_fields, page_images
+
+    spec, out, pdf, _ = _rendered(renderer)
+    img = np.array(pdfium.PdfDocument(pdf)[0].render(scale=150 / 72).to_pil().convert("RGB"))
+    h, w = img.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), 4, 1.0)
+    scan = cv2.warpAffine(img, m, (w, h), borderValue=(255, 255, 255))
+    path = tmp_path / "scan.png"
+    cv2.imwrite(str(path), scan[:, :, ::-1])
+
+    def rotated(b):
+        pts = np.array([[b[0] * w, b[1] * h, 1], [b[2] * w, b[1] * h, 1], [b[2] * w, b[3] * h, 1],
+                        [b[0] * w, b[3] * h, 1]]) @ m.T
+        return [pts[:, 0].min() / w, pts[:, 1].min() / h, pts[:, 0].max() / w, pts[:, 1].max() / h]
+
+    gt = {"doc_id": "ft-1", "invoice": spec.invoice.model_dump(mode="json"),
+          "evidence": {k: {"page": v.get("page", 1), "bbox": rotated(v["bbox"])} for k, v in out.boxes.items()}}
+    ex = example(str(path), gt, tmp_path / "images")
+    assert [m_["role"] for m_ in ex["messages"]] == ["system", "user", "assistant"]
+    assert ex["messages"][1]["content"].count("<image>") == len(ex["images"]) == 1
+
+    bundle = load_bytes(path.read_bytes(), "scan.png", IngestOptions(ocr="never"), "ft-1")
+    assert not np.allclose(bundle.pages[0].to_original, np.eye(3), atol=1e-3)  # the skew was corrected
+    _, sent = page_images(bundle, "qwen-vl")
+    saved = cv2.imread(str(tmp_path / ex["images"][0]))
+    assert (saved.shape[1], saved.shape[0]) == (sent[0].width, sent[0].height)
+    fields = answer_to_fields(json.loads(ex["messages"][2]["content"]), bundle, "box", sent)
+    for f in ("supplier.gstin", "invoice_number", "totals.grand_total"):
+        g, b = gt["evidence"][f]["bbox"], fields[f].bbox
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        assert g[0] - 0.01 <= cx <= g[2] + 0.01 and g[1] - 0.01 <= cy <= g[3] + 0.01, (f, g, b)
+    assert flatten(Invoice.model_validate(gt["invoice"]))["totals.grand_total"] == fields["totals.grand_total"].value
+
+
+def test_finetune_refuses_held_out_splits():
+    from gstract.finetune import export_finetune
+
+    for split in ("test", "smoke", "adversarial", "gold"):
+        with pytest.raises(ValueError, match="held out"):
+            export_finetune(split)

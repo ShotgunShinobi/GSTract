@@ -108,6 +108,13 @@ def cmd_gold(a: argparse.Namespace) -> int:
     return 1 if blocked and not a.allow_errors else 0
 
 
+def cmd_export_finetune(a: argparse.Namespace) -> int:
+    from gstract.finetune import export_finetune
+
+    print(json.dumps(export_finetune(a.split, a.out, a.model, a.limit), indent=2))
+    return 0
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from gstract.worker.jobs import run_worker
 
@@ -173,6 +180,13 @@ def main(argv: list[str] | None = None) -> int:
     gd.add_argument("--url-prefix", default="/data/local-files/?d=", help="page URL prefix in the tasks")
     gd.add_argument("--allow-errors", action="store_true", help="import documents with labelling errors anyway")
     gd.set_defaults(fn=cmd_gold)
+
+    ft = sub.add_parser("export-finetune", help="S5 training data: page images + ground-truth answers (dev only)")
+    ft.add_argument("--split", default="dev")
+    ft.add_argument("--out", default=None, help="output folder (default var/finetune)")
+    ft.add_argument("--model", default="qwen-vl", help="models.yaml entry whose image limits to apply")
+    ft.add_argument("--limit", type=int, default=None)
+    ft.set_defaults(fn=cmd_export_finetune)
 
     w = sub.add_parser("worker", help="run a job worker")
     w.add_argument("--burst", action="store_true")

@@ -185,10 +185,10 @@ class Pipeline:
             fr = fields.setdefault(f, FieldResult(value=None))
             if fr.value is None and fr.status == "accepted":
                 fr.status, fr.decided_by = "needs_review", "missing"
-        for path, fr in fields.items():
-            # a confident "not printed" stands; an unsure one on a critical field gets a look
-            if fr.status == "accepted" and fr.confidence < self.threshold and (
-                    fr.value is not None or path in CRITICAL_FIELDS):
+        for fr in fields.values():
+            # A confident "not printed" (models give nulls 1.0) stands. An unsure null means "did not find it",
+            # and accepting that would pass on a silent omission, so it gets a look like any unsure value.
+            if fr.status == "accepted" and fr.confidence < self.threshold:
                 fr.status, fr.decided_by = "needs_review", "low_confidence"
         if bundle.flags:
             for f in CRITICAL_FIELDS:
