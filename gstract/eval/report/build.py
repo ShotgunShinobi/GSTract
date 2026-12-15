@@ -96,6 +96,7 @@ def _crop(img: np.ndarray, gt_box: list | None, pred_box: list | None, out: Path
     y1 = max(b[3] for b in boxes) * h + 50
     if x1 - x0 > w * 0.9:  # boxes far apart: show the strip around the true value only
         b = gt_box or pred_box
+        assert b is not None  # boxes is non-empty, so one of them is set
         x0, x1 = b[0] * w - 160, b[2] * w + 160
     x0, y0, x1, y1 = int(max(0, x0)), int(max(0, y0)), int(min(w, x1)), int(min(h, y1))
     pil = Image.fromarray(img)
@@ -129,7 +130,7 @@ def _gallery(run_dir: Path, dataset: str, policy: str, out_dir: Path, limit: int
     picks.sort(key=lambda x: x[0])
     if not picks:
         return "<p>No wrong fields.</p>"
-    cards = []
+    cards: list[str] = []
     img_dir = out_dir / "gallery" / dataset / policy
     img_dir.mkdir(parents=True, exist_ok=True)
     seen_docs: dict[str, int] = {}

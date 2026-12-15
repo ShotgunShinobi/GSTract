@@ -10,7 +10,7 @@ ID = "R3"
 
 def check(inv: Invoice, ctx: RuleContext):
     out = []
-    line_values = []
+    line_values: list[float | None] = []
     for i, li in enumerate(inv.line_items):
         p = f"line_items[{i}]"
         if li.quantity is not None and li.rate is not None:
@@ -39,7 +39,7 @@ def check(inv: Invoice, ctx: RuleContext):
     elif any(v is None for v in line_values):
         out.append(skip(ID, "a line has no taxable value; sum not checked"))
     else:
-        s = round(sum(line_values), 2)
+        s = round(sum(v for v in line_values if v is not None), 2)
         if close(s, total, ctx.tolerance):
             out.append(ok(ID, "line sum"))
         else:

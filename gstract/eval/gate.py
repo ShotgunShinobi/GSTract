@@ -23,11 +23,13 @@ def check_gate(run: str, baseline: str, max_drop_points: float = 2.0, dataset: s
     base = json.loads(bpath.read_text())
     ok, lines = True, [f"run {summary['run_id']} vs baseline {base.get('run_id', '?')} ({base.get('git_sha', '?')[:7]})"]
     jobs = {(j["dataset"], j["policy"]): j for j in summary["jobs"]}
+    compared = 0
     for pol, b in base["policies"].items():
         j = jobs.get((dataset, pol))
         if j is None:
             lines.append(f"  {pol}: not in this run (skipped)")
             continue
+        compared += 1
         m = j["metrics"]
         acc, bacc = (m["field_accuracy"] or 0) * 100, b["field_accuracy"] * 100
         drop = bacc - acc
@@ -41,6 +43,10 @@ def check_gate(run: str, baseline: str, max_drop_points: float = 2.0, dataset: s
             lines.append(f"  {pol}: {len(new_silent)} new silent error(s) on critical fields: {', '.join(new_silent[:10])}")
         lines.append(f"  {pol}: {status} (accuracy {acc:.2f}%, baseline {bacc:.2f}%, "
                      f"silent critical {len(m['silent_critical'])} vs {len(b.get('silent_critical', []))})")
+    if not compared:  # a gate that compared nothing must not pass
+        ok = False
+        lines.append(f"  FAIL: the run has no {dataset} results for any baseline policy "
+                     f"({', '.join(base['policies'])})")
     return ok, lines
 
 

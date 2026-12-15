@@ -100,7 +100,7 @@ def _date(v) -> dt.date | None:
 def load_rate_table(path: str | None = None) -> RateTable:
     raw = yaml.safe_load(Path(path or CONFIG_PATH).read_text(encoding="utf-8"))
     regimes = [
-        Regime(id=r["id"], start=_date(r["start"]), end=_date(r.get("end")), slabs=tuple(float(s) for s in r["slabs"]))
+        Regime(id=r["id"], start=dt.date.fromisoformat(str(r["start"])), end=_date(r.get("end")), slabs=tuple(float(s) for s in r["slabs"]))
         for r in raw["regimes"]
     ]
     catalog = []

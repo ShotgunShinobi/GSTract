@@ -128,7 +128,7 @@ def fit_image(img: np.ndarray, max_edge: int, max_tokens: int, patch: int = 28) 
     if scale >= 0.999:
         return img, 1.0
     nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
-    return np.asarray(Image.fromarray(img).resize((nw, nh), Image.LANCZOS)), scale
+    return np.asarray(Image.fromarray(img).resize((nw, nh), Image.Resampling.LANCZOS)), scale
 
 
 def encode_image(img: np.ndarray, fmt: str = "PNG") -> tuple[str, str]:

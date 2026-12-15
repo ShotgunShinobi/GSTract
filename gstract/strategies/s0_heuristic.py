@@ -83,15 +83,15 @@ class Heuristic:
             compact = ln.text.replace(" ", "")
             cands = [m.group(0) for m in GSTIN_SEARCH_RE.finditer(compact.upper())]
             if not cands:  # OCR confusions (O/0, I/1, S/5, B/8) repaired by position, kept if the check char holds
-                for m in re.finditer(r"[0-9A-Z]{15}", re.sub(r"[^0-9A-Z]", "", compact.upper())):
-                    fixed = repair_gstin(m.group(0))
+                for hit in re.finditer(r"[0-9A-Z]{15}", re.sub(r"[^0-9A-Z]", "", compact.upper())):
+                    fixed = repair_gstin(hit.group(0))
                     if fixed:
                         cands.append(fixed)
             for raw in cands:
                 g = normalize(raw)
-                if g not in [x[0] for x in gstins]:
-                    toks = [t for t in ln.tokens if normalize(t.text)[:6] in g or g[:6] in normalize(t.text)]
-                    gstins.append((g, ln, toks or ln.tokens))
+                if g and g not in [x[0] for x in gstins]:
+                    near = [t for t in ln.tokens if (tn := normalize(t.text)) and (tn[:6] in g or g[:6] in tn)]
+                    gstins.append((g, ln, near or ln.tokens))
         if gstins:
             put("supplier.gstin", gstins[0][0], gstins[0][1], gstins[0][2])
         if len(gstins) > 1:

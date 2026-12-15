@@ -89,3 +89,10 @@ def test_aggregate_and_gate(invoice, tmp_path, monkeypatch):
     write_run("silent", {"field_accuracy": 0.96, "silent_critical": ["d1:totals.grand_total", "d7:supplier.gstin"]})
     ok, lines = check_gate("silent", str(baseline))
     assert not ok and any("d7:supplier.gstin" in ln for ln in lines)
+    # a run without smoke results for the baseline's policies compares nothing and must fail
+    d = tmp_path / "runs" / "other"
+    d.mkdir(parents=True)
+    (d / "summary.json").write_text(json.dumps({"run_id": "other", "provenance": {}, "jobs": [
+        {"dataset": "adversarial", "policy": "cascade", "metrics": {"field_accuracy": 0.99, "silent_critical": []}}]}))
+    ok, lines = check_gate("other", str(baseline))
+    assert not ok and any("no smoke results" in ln for ln in lines)

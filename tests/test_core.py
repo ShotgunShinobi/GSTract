@@ -393,3 +393,25 @@ def test_finetune_refuses_held_out_splits():
     for split in ("test", "smoke", "adversarial", "gold"):
         with pytest.raises(ValueError, match="held out"):
             export_finetune(split)
+
+
+
+def test_a_crashing_strategy_is_a_failed_attempt_and_the_router_escalates(renderer, monkeypatch):
+    from gstract.core import pipeline as pl
+
+    spec, _, pdf, _ = _rendered(renderer)
+    bundle = load_bytes(pdf, "a.pdf", OPTS)
+    _fake("good", lambda req: _answer(spec.invoice, bundle))
+
+    class Crashing:
+        name, model = "S0", None
+
+        def extract(self, bundle, schema=None, retry=None):
+            raise TypeError("'NoneType' object is not subscriptable")
+
+    real = pl.make_strategy
+    monkeypatch.setattr(pl, "make_strategy", lambda step, *a: Crashing() if step == "S0" else real(step, *a))
+    res = _pipe(_policy("S0", "S1:good")).run_bundle(bundle)
+    assert [a.strategy for a in res.attempts] == ["S0", "S1:good"]
+    assert res.attempts[0].error.startswith("internal error: TypeError")
+    assert res.status == "accepted" and res.strategy == "S1:good"

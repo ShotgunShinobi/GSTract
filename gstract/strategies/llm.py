@@ -94,7 +94,7 @@ def crop_parts(bundle: DocumentBundle, prev: StrategyOutput, fields: list[str], 
             from PIL import Image
 
             crop = np.asarray(Image.fromarray(crop).resize((int(crop.shape[1] * scale), int(crop.shape[0] * scale)),
-                                                            Image.LANCZOS))
+                                                            Image.Resampling.LANCZOS))
         crop, _ = fit_image(crop, spec.image_max_edge, spec.image_max_tokens // 2, spec.image_patch)
         out.append(ImagePart(crop, f"Close-up of page {fr.page} around {f} (for reading only; give evidence "
                                    f"boxes in the full-page image):"))
@@ -208,7 +208,9 @@ def answer_to_fields(data: Any, bundle: DocumentBundle, evidence: str, sent: lis
                     pno = toks[0].page
                     toks = [t for t in toks if t.page == pno]
                     page = bundle.pages[pno - 1]
-                    fr.page, fr.bbox = pno, page.box_to_original(union_box(toks))
+                    box = union_box(toks)
+                    if box is not None:
+                        fr.page, fr.bbox = pno, page.box_to_original(box)
                     if check_tokens and not values_match(path, value, toks):
                         fr.confidence = round(fr.confidence * 0.6, 3)  # answer not supported by the words it cites
                 elif check_tokens:
@@ -264,6 +266,8 @@ def values_match(path: str, value: Any, toks: list[Token]) -> bool:
         return any(n is not None and abs(n - v) <= 0.011 for n in nums + [joined])
     if kind == "id":
         a, b = norm_id(str(value)), norm_id(text)
+        if not a or not b:
+            return False
         if path.endswith("invoice_date"):
             from gstract.normalize import to_date_iso
 

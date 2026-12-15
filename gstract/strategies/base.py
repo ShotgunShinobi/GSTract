@@ -20,8 +20,11 @@ class RetryHint:
 
 
 class Strategy(Protocol):
-    name: str
-    model: str | None
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str | None: ...
 
     def extract(self, bundle: DocumentBundle, schema: dict | None = None,
                 retry: RetryHint | None = None) -> StrategyOutput: ...

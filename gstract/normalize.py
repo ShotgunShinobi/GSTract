@@ -120,7 +120,7 @@ def fmt_indian(amount: float, decimals: int = 2) -> str:
     whole, frac = f"{amount:.{decimals}f}".split(".") if decimals else (f"{amount:.0f}", "")
     if len(whole) > 3:
         head, tail = whole[:-3], whole[-3:]
-        groups = []
+        groups: list[str] = []
         while len(head) > 2:
             groups.insert(0, head[-2:])
             head = head[:-2]

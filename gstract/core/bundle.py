@@ -185,7 +185,8 @@ def save_bundle(bundle: DocumentBundle, directory) -> None:
 
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(d / "images.npz", **{f"p{p.index}": p.image for p in bundle.pages})
+    arrays = {f"p{p.index}": p.image for p in bundle.pages}
+    np.savez_compressed(d / "images.npz", **arrays)  # type: ignore[arg-type]  # numpy stub types **kwds oddly
 
     def tok(t: Token) -> list:
         return [t.text, t.page, list(t.bbox), t.conf, t.source, t.size, list(t.color) if t.color else None]

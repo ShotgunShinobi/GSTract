@@ -7,6 +7,7 @@ A document flagged by the security scan is never accepted automatically.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,15 @@ from gstract.core.cache import ResponseCache, SpendLedger
 from gstract.core.preprocess import IngestOptions, load_bytes
 from gstract.core.router import Policy, get_policy, route
 from gstract.core.scan import scan
-from gstract.result import Attempt, ExtractionResult, FieldResult, RuleOutcome, StrategyOutput, Usage
+from gstract.result import (
+    Attempt,
+    DocStatus,
+    ExtractionResult,
+    FieldResult,
+    RuleOutcome,
+    StrategyOutput,
+    Usage,
+)
 from gstract.rules import RULES_BY_ID, RuleContext, run_rules
 from gstract.schema import CRITICAL_FIELDS
 from gstract.settings import settings
@@ -45,9 +54,17 @@ class Candidate:
         return (-hard, -len(self.failed), sum(crit) / len(crit) if crit else 0.0)
 
 
-def _extract(strat: Any, step: str, bundle: DocumentBundle, retry: RetryHint | None = None) -> Any:
+log = logging.getLogger(__name__)
+
+def _extract(strat: Any, step: str, bundle: DocumentBundle, retry: RetryHint | None = None) -> StrategyOutput:
+    """Run one attempt. A bug inside a strategy becomes a failed attempt, so the router can still escalate."""
     with telemetry.span("gstract.extract", step=step, retry=retry is not None) as sp:
-        out = strat.extract(bundle, retry=retry) if retry else strat.extract(bundle)
+        try:
+            out = strat.extract(bundle, retry=retry) if retry else strat.extract(bundle)
+        except Exception as e:
+            log.exception("strategy %s crashed on %s", step, bundle.document_id)
+            out = StrategyOutput(strategy=step.split(":")[0], model=None, prompt_version="", fields={},
+                                 error=f"internal error: {type(e).__name__}: {e}")
         telemetry.set_attrs(sp, error=bool(out.error), model=out.model or "", cost_usd=out.usage.cost_usd)
         return out
 
@@ -117,8 +134,8 @@ class Pipeline:
             retryable = [o for o in cand.failed if RULES_BY_ID.get(o.rule)
                          and RULES_BY_ID[o.rule].on_failure in ("retry_then_review", "retry_then_escalate")]
             if retryable and self.policy.retry and step.split(":")[0].upper() != "S0":
-                fields = sorted({f for o in retryable for f in o.fields})
-                hint = RetryHint(failed=retryable, previous=out, fields=fields,
+                retry_fields = sorted({f for o in retryable for f in o.fields})
+                hint = RetryHint(failed=retryable, previous=out, fields=retry_fields,
                                  crops=any(RULES_BY_ID[o.rule].crop_retry for o in retryable))
                 out2 = _extract(strat, step, bundle, hint)
                 attempts.append(_attempt(out2, step, "retry", [o.rule for o in retryable]))
@@ -163,7 +180,7 @@ class Pipeline:
                 return True
         return False
 
-    def _decide(self, cand: Candidate, bundle: DocumentBundle) -> tuple[dict[str, FieldResult], str, str]:
+    def _decide(self, cand: Candidate, bundle: DocumentBundle) -> tuple[dict[str, FieldResult], DocStatus, str]:
         fields = {k: v.model_copy() for k, v in cand.output.fields.items()}
         for fr in fields.values():
             fr.status, fr.decided_by = "accepted", None
@@ -174,9 +191,10 @@ class Pipeline:
             if not o.fields:
                 doc_level.append(o.rule)
             for f in o.fields:
-                fr = fields.get(f)
-                if fr is None:
+                hit = fields.get(f)
+                if hit is None:
                     continue
+                fr = hit
                 if hard:
                     fr.status, fr.decided_by = "rejected", o.rule
                 elif fr.status == "accepted":
@@ -192,9 +210,9 @@ class Pipeline:
                 fr.status, fr.decided_by = "needs_review", "low_confidence"
         if bundle.flags:
             for f in CRITICAL_FIELDS:
-                fr = fields.get(f)
-                if fr is not None and fr.status == "accepted" and fr.value is not None:
-                    fr.status, fr.decided_by = "needs_review", "scan"
+                crit = fields.get(f)
+                if crit is not None and crit.status == "accepted" and crit.value is not None:
+                    crit.status, crit.decided_by = "needs_review", "scan"
         counts = {s: sum(1 for fr in fields.values() if fr.status == s) for s in ("needs_review", "rejected")}
         failed_rules = sorted({o.rule for o in cand.failed})
         if bundle.flags or doc_level or counts["needs_review"] or counts["rejected"]:
