@@ -25,10 +25,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from gstract.settings import settings
 from gstract.generator.attacks import make_attack
 from gstract.generator.data import DEV_TEMPLATES, GENERATOR_VERSION, TEST_TEMPLATES, build_invoice
 from gstract.generator.degrade import degrade_page, pick_strength
+from gstract.settings import settings
 
 FIXED_PDF_DATE = dt.datetime(2026, 1, 1)
 SPLIT_SEEDS = {"dev": 10_000, "test": 20_000, "adversarial": 30_000}

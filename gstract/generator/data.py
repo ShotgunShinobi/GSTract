@@ -308,7 +308,7 @@ def build_invoice(seed: int, template_id: str, doc_id: str | None = None, *, for
         doc_typ = "CRN" if inv_type == "credit_note" else "INV"
         irn = einvoice.make_irn(supplier_gstin, einvoice.financial_year(day), doc_typ, inv_no)
         irn_dt = dt.datetime.combine(day, dt.time(rng.randint(9, 19), rng.randint(0, 59), rng.randint(0, 59)))
-        main_hsn = max(zip(lines, view_lines), key=lambda p: p[0].taxable_value or 0)[0]
+        main_hsn = max(zip(lines, view_lines, strict=True), key=lambda p: p[0].taxable_value or 0)[0]
         payload = einvoice.build_payload(
             seller_gstin=supplier_gstin, buyer_gstin=rec_gstin, doc_no=inv_no, doc_type=doc_typ, doc_date=day,
             total_value=grand, item_count=len(lines), main_hsn=(main_hsn.hsn_sac or "")[:8], irn=irn,

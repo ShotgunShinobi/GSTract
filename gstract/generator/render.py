@@ -176,8 +176,12 @@ class Renderer:
         if h_mm is None:  # thermal: page height fits the content
             h_px = data["sizes"][0][1]
             h_mm = round(h_px * 25.4 / 96 + 0.5, 1)
-        pdf = self._page.pdf(width=f"{w_mm}mm", height=f"{h_mm}mm", print_background=True,
-                             margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})
+            # Chromium shrinks narrow pages to a minimum print width unless the CSS page size is preferred
+            self._page.add_style_tag(content=f"@page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}")
+            pdf = self._page.pdf(prefer_css_page_size=True, print_background=True)
+        else:
+            pdf = self._page.pdf(width=f"{w_mm}mm", height=f"{h_mm}mm", print_background=True,
+                                 margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})
         images = rasterize_pdf(pdf, self.dpi)
         problems = gt_print_problems(spec, boxes)
         if len(images) != len(spec.view["pages"]):

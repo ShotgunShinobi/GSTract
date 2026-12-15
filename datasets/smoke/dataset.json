@@ -4,7 +4,7 @@
   "generator_version": "gen-v1",
   "documents": 50,
   "pages": 52,
-  "manifest_sha256": "f89d9a4d7af43a842cb2ca7bc056e0067cc2ba5bc51387ee131a94bd927cecae",
+  "manifest_sha256": "67b753a537da9220bd6b8965ae3cba2114a5c46c6a63b5f615c90a4558fcccdb",
   "frozen": true,
   "created": "2026-12-15",
   "build_command": "gstract generate --split smoke --n 50"

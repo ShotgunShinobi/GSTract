@@ -25,7 +25,7 @@ def cmd_generate(a: argparse.Namespace) -> int:
 def cmd_extract(a: argparse.Namespace) -> int:
     from gstract.core.pipeline import Pipeline
 
-    pipe = Pipeline.from_config(policy=a.policy, use_scan=not a.no_scan)
+    pipe = Pipeline.from_config(policy=a.policy, security_scan=not a.no_scan)
     result = pipe.run_file(a.file)
     print(json.dumps(result.public_json(), indent=2, ensure_ascii=False))
     return 0

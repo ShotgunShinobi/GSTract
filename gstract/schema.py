@@ -217,3 +217,24 @@ def json_schema_for_model(with_evidence: bool = True) -> dict:
     props.update({"supplier": party, "recipient": party, "line_items": {"type": "array", "items": line},
                   "totals": totals})
     return obj(props)
+
+
+def model_output_schema(evidence: str = "box") -> dict:
+    """Schema for model answers: {"invoice": <plain values>, "evidence": [...]}.
+
+    evidence: "box" (pixel box in the attached image), "tokens" (ids of OCR/text words) or "none".
+    Plain nullable leaves plus a flat evidence list keep the schema small enough for constrained decoding.
+    """
+    inv = json_schema_for_model(with_evidence=False)
+    item: dict[str, Any] = {"field": {"type": "string"}, "page": {"type": "integer"}, "confidence": {"type": "number"}}
+    if evidence == "box":
+        item["box"] = {"type": ["array", "null"], "items": {"type": "number"}}
+    elif evidence == "tokens":
+        item["tokens"] = {"type": "array", "items": {"type": "integer"}}
+    ev = {"type": "object", "properties": item, "required": list(item), "additionalProperties": False}
+    return {
+        "type": "object",
+        "properties": {"invoice": inv, "evidence": {"type": "array", "items": ev}},
+        "required": ["invoice", "evidence"],
+        "additionalProperties": False,
+    }

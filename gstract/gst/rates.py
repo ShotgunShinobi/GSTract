@@ -67,9 +67,9 @@ class RateTable:
             return None
         best = None
         for item in self.catalog:
-            if item.hsn.startswith(code) or code.startswith(item.hsn):
-                if best is None or len(item.hsn) > len(best.hsn):
-                    best = item
+            if (item.hsn.startswith(code) or code.startswith(item.hsn)) and (
+                    best is None or len(item.hsn) > len(best.hsn)):
+                best = item
         return best
 
     def valid_rates(self, hsn: str | None, day: dt.date) -> list[float] | None:

@@ -4,7 +4,7 @@
   "generator_version": "gen-v1",
   "documents": 500,
   "pages": 500,
-  "manifest_sha256": "c109d71fb4dc58b7111feaec030c443254e3ae537bb60b8b1aa29147b287dfb0",
+  "manifest_sha256": "33f8dd82b1c20a21714bafaf5d93338c55796c41fcd18b2a4c28b7e2e33b3bc5",
   "frozen": true,
   "created": "2026-12-15",
   "build_command": "gstract generate --split test"
