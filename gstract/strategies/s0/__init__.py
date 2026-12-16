@@ -71,6 +71,15 @@ class Heuristic:
                         if all_exact and all(getattr(s, k) is not None for s in exact) else None)
                     for k in ("cgst", "sgst", "igst")}
         reconcile(cands, line_taxable, line_tax, words_amt, words_toks, unlabeled_amounts(lines, table_end), f, absent)
+        # rows are trusted when their taxable values add up to the invoice's (confirmed) taxable total;
+        # a row's own arithmetic can hold by coincidence
+        tv = f.get("totals.taxable_value")
+        rows_confirmed = line_taxable is not None and tv is not None and abs(tv - line_taxable) <= 0.6 and \
+            f.conf("totals.taxable_value") >= 0.9
+        if not rows_confirmed:
+            for path, fr in f.found.items():
+                if path.startswith("line_items[") and fr.confidence >= 0.8:
+                    fr.confidence = 0.78
         if words_text:
             grand = f.get("totals.grand_total")
             ok = grand is not None and words_amt is not None and abs(words_amt - grand) < 0.6
@@ -79,6 +88,7 @@ class Heuristic:
         elif not re.search(r"in\s+words|rupees|(?<![a-z])inr\s+[a-z]|शब्द", "\n".join(ln.text for ln in lines), re.I):
             f.none("totals.amount_in_words", absent)
         self._cross_checks(f, bundle)
+        self._party_evidence(lines, f)
         fields: dict[str, FieldResult] = {}
         for p in all_paths(n):
             if p in f.found:
@@ -117,6 +127,20 @@ class Heuristic:
             hit = find(lines, r"state\s*code|राज्य\s*कोड", r"^(\d{2})(?!\d)")
             if hit and hit.text in STATES and not any(b.contains(hit.line.index, hit.seg.x0) for b in blocks):
                 f.put("supplier.state_code", hit.text, hit.tokens, 0.85 - 0.6 * (1 - token_conf(hit.tokens)))
+
+    @staticmethod
+    def _party_evidence(lines, f: Fields) -> None:
+        """Two different GSTINs on the page mean a B2B invoice: a recipient and a place of supply are printed
+        even if their labels were not recognised, so they cannot be confidently absent."""
+        found = {g for ln in lines for seg in ln.segs for g, _, _ in gstins_in(seg.text)}
+        if len(found) >= 2:
+            for k in ("recipient.name", "recipient.address", "recipient.gstin", "place_of_supply"):
+                if k in f.absent:
+                    f.absent[k] = min(f.absent[k], 0.5)
+            # without a recognised recipient block, which GSTIN is the supplier's is a positional guess
+            if not f.found.get("recipient.gstin") and f.found.get("supplier.gstin"):
+                for k in ("supplier.gstin", "supplier.state_code"):  # the state code agreed with that guess
+                    f.set_conf(k, min(f.conf(k), 0.75))
 
     @staticmethod
     def _cross_checks(f: Fields, bundle: DocumentBundle) -> None:

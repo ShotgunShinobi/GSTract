@@ -371,7 +371,12 @@ def emit(table: Table, f: Fields, absent_conf: float) -> int:
         desc = " ".join(clean(t.text) for t in row.desc).strip(" |-:")
         desc = re.sub(r"\s+([,.)])", r"\1", desc)
         if re.search(r"[A-Za-zऀ-෿]", desc):
-            f.put(f"{p}.description", desc, row.desc, 0.9 - 0.7 * (1 - token_conf(row.desc)))
+            # free text has no check: trust it only when it is one piece of the row, not text gathered from
+            # other columns (a bank account, an IFSC code) or long digit runs
+            segs = {id(sg) for t in row.desc if row.line is not None for sg in row.line.segs if t in sg.tokens}
+            clean_desc = len(segs) <= 1 and not re.search(r"\d{7,}|[A-Z]{4}0[A-Z0-9]{6}", desc)
+            f.put(f"{p}.description", desc, row.desc,
+                  (0.88 if clean_desc and s.exact else 0.7) - 0.7 * (1 - token_conf(row.desc)))
         for name, cell in (("quantity", s.qty), ("rate", s.rate), ("discount", s.disc), ("taxable_value", s.taxable),
                            ("cgst", s.cgst), ("sgst", s.sgst), ("igst", s.igst)):
             if cell is not None and cell.value is not None:
@@ -403,10 +408,5 @@ def emit(table: Table, f: Fields, absent_conf: float) -> int:
             if s.gst is not None and not (s.cgst or s.sgst or s.igst):
                 for name in ("cgst", "sgst", "igst"):  # a rate but no tax amounts: none are printed
                     f.none(f"{p}.{name}", 0.88)
-            # every number explained and no unit / HSN cell in the row: they are not printed
-            if s.unit is None and not any(c.kind == "unit" for c in row.tail):
-                f.none(f"{p}.unit", 0.88)
-            if s.hsn is None:
-                f.none(f"{p}.hsn_sac", 0.88)
         n += 1
     return n
