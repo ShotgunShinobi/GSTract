@@ -487,15 +487,24 @@ def merge_ocr(a: list[Token], b: list[Token], overlap: float = 0.4) -> list[Toke
     return out
 
 
+OCR_PASS_TIMEOUT_S = 60  # Tesseract can spin for many minutes on a pathological page; one pass may not
+
+
 def _tesseract(img: np.ndarray, page: int, langs: str, psm: str) -> list[Token]:
     import pytesseract
 
     h, w = img.shape[:2]
     pil = Image.fromarray(img)
     try:
-        d = pytesseract.image_to_data(pil, lang=langs, config=f"--psm {psm}", output_type=pytesseract.Output.DICT)
-    except pytesseract.TesseractError:
-        d = pytesseract.image_to_data(pil, lang="eng", config=f"--psm {psm}", output_type=pytesseract.Output.DICT)
+        try:
+            d = pytesseract.image_to_data(pil, lang=langs, config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
+                                          timeout=OCR_PASS_TIMEOUT_S)
+        except pytesseract.TesseractError:
+            d = pytesseract.image_to_data(pil, lang="eng", config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
+                                          timeout=OCR_PASS_TIMEOUT_S)
+    except RuntimeError:  # timed out: this pass reads nothing, the other pass still counts
+        logging.getLogger(__name__).warning("OCR pass psm %s timed out on page %s", psm, page)
+        return []
     out = []
     for i, text in enumerate(d["text"]):
         text = (text or "").strip()
