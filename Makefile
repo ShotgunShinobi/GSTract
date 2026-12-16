@@ -2,7 +2,7 @@
 VENV ?= .venv
 GSTRACT ?= $(VENV)/bin/gstract
 WORKERS ?= 4
-POLICIES ?= offline
+POLICIES ?= offline,offline-ml
 
 .PHONY: help install data smoke-data test lint eval eval-full report gate baseline serve worker up down
 

@@ -30,6 +30,7 @@ Everything except the model strategies:
 - the synthetic generator and datasets;
 - ingestion, OCR and the security scan;
 - S0, the rule-based extractor (policy `offline`): OCR, layout parsing and GST arithmetic, no model;
+- S0M, S0 plus a small local layout model as a second reading (policy `offline-ml`, CPU, no network; needs the `ml` extra);
 - the rules, the eval harness, reports and the CI gate;
 - the API, workers, review queue and web UI.
 
@@ -99,6 +100,7 @@ Every strategy implements `extract(bundle, schema) -> StrategyOutput` (`gstract/
 | | Strategy | Evidence |
 |---|---|---|
 | S0 | Rule-based: layout parsing, arithmetic and GST rules over PDF text or OCR. No model, no network ([how it works](#s0-the-rule-based-extractor)). | token boxes |
+| S0M | S0 plus a local LightGBM layout model as an independent second reading ([how it works](#s0m-the-local-layout-model)). No network. | token boxes |
 | S1 | Layout text with token ids → LLM. Born-digital PDFs. | cited token ids |
 | S2 | Page images → vision model | pixel boxes |
 | S3 | Hybrid: OCR tokens with ids + page images. Citations are checked against the tokens. | cited token ids |
@@ -143,6 +145,30 @@ been checked against something else printed on the invoice.
    - Line items are trusted when they add up to the confirmed total.
    - Free text (names, addresses, descriptions) and OCR'd numbers without a checksum are trusted only when read cleanly in an unambiguous place.
    - A field is reported as "not printed" with confidence only when the structure shows it, for example no state-code label on exact text, or a row whose arithmetic explains every number.
+
+## S0M: the local layout model
+
+S0M (`gstract/strategies/s0/model.py`, `learned.py`) adds a second, independent reading to S0's rules.
+
+**The model.**
+- It's a LightGBM classifier that labels every word with a field (or none).
+- It is trained on the generator's ground truth, where every field has a box, so each word is labelled by the box it falls in.
+- It is 2.4 MB, runs on CPU in milliseconds, needs no pretrained weights or network, and is loaded from LightGBM's text format (no pickle).
+- Retrain it with `gstract train-layout --split dev`. Evaluation splits are refused, and each eval run records the model's hash.
+
+**Features** are chosen to carry over to unseen layouts:
+- label words near the word: before it in its segment, in the segment to its left, directly above it, and the table-header word above its column (English, Hindi and Tamil vocabularies);
+- what the word looks like: GSTIN, amount, date, HSN, percentage, unit, words of an amount;
+- where it is on the page.
+
+The model does not see the rules' decisions, so where the two agree, the agreement is evidence. On dev templates held out one at a time, words where model and rules agree are right 99.4–99.9% of the time.
+
+**The merge with the rules:**
+- **Agree:** confidence rises, but only for an exact reading. Agreeing on an unsure OCR word proves nothing, since both read the same word. Agreement also never lifts a doubt the rules recorded on purpose (a guessed party role, unconfirmed rows), because the model can share that blind spot.
+- **Disagree, with the model confident:** the rules' value goes to review.
+- **Only the model found it:** offered for review, never accepted alone. This includes line items where the rules found no rows.
+- **Model totals** are used only if the invoice then adds up.
+- **Dropped readings:** any that contradict other fields — a state code that doesn't match the GSTIN, the other party's value, or label words read as a name.
 
 ## Validation rules
 
@@ -265,6 +291,42 @@ The without-scan column comes from run `20261216-145804-s0-v2-adversarial-no-sca
 
 Latency above is with the OCR cache warm. Uncached and single-threaded, ingestion and OCR take about
 1–3 s per page for born-digital PDFs, 3–9 s for scans and about 4 s for photos.
+
+### Rules plus the local layout model (`offline-ml`)
+
+Run `20261216-195826-s0m-6d4c362` at commit `6d4c362`, layout model `45895ed44cde`, trained on dev only.
+Dev and smoke are the model's training data, so their gains are not a fair measure. The test split
+(held-out templates G–J) and leave-one-template-out on dev are fair.
+
+| Held-out test split | `offline` (rules) | `offline-ml` (rules + model) |
+|---|---|---|
+| Field accuracy | 40.5% | **41.9%** |
+| Critical accuracy | 61.4% | **65.4%** |
+| Critical accuracy by template (G / H / I / J) | 58.1 / 66.8 / 73.3 / 47.5% | 59.3 / 73.3 / 78.0 / 50.9% |
+| Silent errors (all fields / critical) | 1.72% / 1.38% | **1.53% / 1.27%** |
+| Line-item F1 | 20.8% | 19.7% |
+| Fields to review | 52.9% | 54.2% |
+| p95 per page (warm OCR cache) | 1.12 s | 1.28 s |
+
+On the adversarial split, critical accuracy rises from 84.4% to 87.1% and silent errors fall from 0.73% to 0.47%.
+94% of attacks are still flagged, and none got through.
+
+Leave-one-template-out on dev: train on five templates, run the full pipeline on the sixth.
+
+| Held-out template | Field acc., rules → +model | Critical acc. | Silent errors |
+|---|---|---|---|
+| A | 64.0 → 70.6% | 85.1 → 86.7% | 0.05 → 0.07% |
+| B | 70.7 → 72.5% | 81.8 → 86.9% | 0.31 → 0.35% |
+| C | 76.2 → 77.0% | 82.2 → 83.3% | 0.05 → 0.09% |
+| D | 66.9 → 66.9% | 74.0 → 75.1% | 0.05 → 0.05% |
+| E | 66.0 → 66.6% | 76.0 → 77.1% | 0.51 → 0.51% |
+| F | 58.5 → 62.0% | 90.2 → 89.8% | 0.47 → 0.47% |
+
+**The first look at the test split showed a safety regression.** Critical silent errors rose from 1.38%
+to 1.91%. All 29 new cases had one cause. On the Tamil-labelled template the rules took the recipient's GSTIN for
+the supplier's and capped it as a guess; the model made the same guess, and its agreement lifted the cap.
+Agreement now cannot lift a doubt the rules recorded. That fix was made after seeing the test split, so
+the table above is a second look.
 
 ### Compared with the first S0 (regex baseline)
 
@@ -395,7 +457,7 @@ gstract/
   gold.py       Label Studio prepare/import for the real-invoice gold set
   finetune.py   S5 training-data export
   prompts/      versioned prompts (their hash is part of every result)
-  config/       models, policies, GST rates
+  config/       models, policies, GST rates, the trained layout model (layout_model.txt.gz)
 datasets/       frozen manifests, CI baseline, gold-set labelling config
 web/            demo UI
 ```
@@ -403,7 +465,8 @@ web/            demo UI
 ## Known limitations
 
 - Routing is per document: a mixed document takes the route of its hardest page.
-- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones (61% critical accuracy on held-out templates, nothing straight-through). Its label vocabulary covers English and Hindi well and Tamil only partly. The model strategies are meant to close this gap; this repository's own runs haven't measured them (no credentials here).
+- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The LLM strategies are meant to close this gap; this repository's own runs haven't measured them (no credentials here).
+- The layout model learns from five synthetic layout families. On held-out templates it adds 3–7 points of critical accuracy on layouts like those (retail bills +6.5, receipts +4.7, handwritten bills +3.4) and about one point on the Tamil B2B layout. Real invoices (the gold set) would be the real test.
 - S0's free-text fields (names, addresses, descriptions) have no checksum, so on scans they almost always go to review.
 - Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text still reaches a model only as quoted data.
 - The gold set has tooling and a guide but no labelled documents yet.
