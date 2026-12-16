@@ -129,6 +129,14 @@ class Fields:
         fr = self.found.get(path)
         return fr.confidence if fr else 0.0
 
+    def doubt(self, path: str, reason: str, cap: float) -> None:
+        """Cap a field for a structural reason. A second reading that agrees cannot lift it: both may share
+        the same blind spot (the merge with the layout model checks this mark)."""
+        if path in self.found:
+            fr = self.found[path]
+            fr.confidence = round(min(fr.confidence, cap), 3)
+            fr.decided_by = f"doubt:{reason}"
+
     def set_conf(self, path: str, conf: float) -> None:
         if path in self.found:
             self.found[path].confidence = round(min(max(conf, 0.0), 0.99), 3)

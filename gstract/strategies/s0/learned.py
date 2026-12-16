@@ -273,8 +273,10 @@ def merge(fields: dict[str, FieldResult], dec: dict, bundle: DocumentBundle) -> 
             if p < AGREE_P:
                 continue
             if value_correct(path, mv, s0v):
-                # agreeing on *which* words hold the value says nothing about whether OCR read them right
-                if token_conf(toks) >= 0.95:
+                # agreeing on *which* words hold the value says nothing about whether OCR read them right,
+                # and cannot lift a doubt the rules recorded (a role guess, unconfirmed rows): the model may
+                # share that blind spot
+                if token_conf(toks) >= 0.95 and not (fr.decided_by or "").startswith("doubt:"):
                     fr.confidence = max(fr.confidence, 0.9)
             elif p >= CONFLICT_P and not _agree(path, mv, s0v) and _conflict(path, mv, s0v):
                 fr.confidence = min(fr.confidence, 0.7)  # they read different values: a person decides

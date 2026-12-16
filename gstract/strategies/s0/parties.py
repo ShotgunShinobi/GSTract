@@ -86,9 +86,11 @@ def block_under(lines: list[Line], li: int, seg: Seg, m: re.Match, max_lines: in
     return blk
 
 
-def _address_conf(text: str, conf: float) -> float:
+def _check_address(f: Fields, path: str) -> None:
     """An Indian address ends in a 6-digit PIN code; without one the lines picked are probably not it."""
-    return conf if re.search(r"(?<!\d)\d{3}\s?\d{3}(?!\d)", text) else min(conf, 0.7)
+    v = f.get(path)
+    if v is not None and not re.search(r"(?<!\d)\d{3}\s?\d{3}(?!\d)", str(v)):
+        f.doubt(path, "address_without_pin", 0.7)
 
 
 def _text(toks: list[Token]) -> str:
@@ -134,15 +136,17 @@ def read_block(blk: Block, f: Fields, role: str, conf_base: float) -> None:
         if not name_done:
             name = re.sub(r"^(m/s\.?|name\s*[:\-])\s*", "", text, flags=re.I).strip(" :,-")
             if len(re.sub(r"[^A-Za-zऀ-෿]", "", name)) >= 3:
-                conf = conf_base - 0.03 - 0.6 * (1 - token_conf(toks))
-                f.put(f"{role}.name", name, toks, conf if len(name.split()) >= 2 else min(conf, 0.7))
+                f.put(f"{role}.name", name, toks, conf_base - 0.03 - 0.6 * (1 - token_conf(toks)))
+                if len(name.split()) < 2:
+                    f.doubt(f"{role}.name", "one_word_name", 0.7)
                 name_done = True
             continue
         addr.append(toks)
     if addr:
         toks = [t for row in addr for t in row]
         text = _join_address([_text(r) for r in addr])
-        f.put(f"{role}.address", text, toks, _address_conf(text, conf_base - 0.08 - 0.6 * (1 - token_conf(toks))))
+        f.put(f"{role}.address", text, toks, conf_base - 0.08 - 0.6 * (1 - token_conf(toks)))
+        _check_address(f, f"{role}.address")
     # any later field lines still carry GSTIN / state code
     for toks in rows:
         text = _text(toks)
@@ -248,8 +252,9 @@ def extract_parties(lines: list[Line], f: Fields, absent_conf: float) -> list[Bl
         ocr = any(t.source == "ocr" for t in name_toks)
         label_like = bool(re.search(r"[#:]\s*$|(?<![a-z])(?:no|number)\.?\s*[/#:]", name, re.I))
         # names have no check; on OCR'd pages a reading is trusted only when it is clean
-        f.put("supplier.name", name.strip(), name_toks,
-              0.5 if label_like else (0.82 if ocr else 0.86) - 0.8 * (1 - token_conf(name_toks)))
+        f.put("supplier.name", name.strip(), name_toks, (0.82 if ocr else 0.86) - 0.8 * (1 - token_conf(name_toks)))
+        if label_like:
+            f.doubt("supplier.name", "label_like_name", 0.5)
         addr: list[list[Token]] = []
         x0, x1 = seg.x0 - 0.03, max(seg.x1 + 0.03, seg.x0 + 0.3)
         centre = (seg.x0 + seg.x1) / 2
@@ -274,7 +279,8 @@ def extract_parties(lines: list[Line], f: Fields, absent_conf: float) -> list[Bl
         if addr:
             toks = [t for r in addr for t in r]
             text = _join_address([_text(r) for r in addr])
-            f.put("supplier.address", text, toks, _address_conf(text, 0.84 - 0.6 * (1 - token_conf(toks))))
+            f.put("supplier.address", text, toks, 0.84 - 0.6 * (1 - token_conf(toks)))
+            _check_address(f, "supplier.address")
         # supplier state code in the letterhead region ("State: Rajasthan Code: 08")
         for ln in lines[:stop]:
             if any(b.contains(ln.index, ln.x0) for b in other):

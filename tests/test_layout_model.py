@@ -103,3 +103,10 @@ def test_shipped_model_reads_a_clean_invoice(renderer):
     dec = decode(ws, probs, TODAY)
     assert dec["supplier.gstin"][0] == spec.invoice.supplier.gstin
     assert dec["totals.grand_total"][0] == pytest.approx(spec.invoice.totals.grand_total)
+
+
+def test_agreement_cannot_lift_a_recorded_doubt():
+    fr = _f("33AABCT1234F1ZX", 0.75)
+    fr.decided_by = "doubt:role_guess"  # the rules guessed which party this GSTIN belongs to
+    out = merge({"supplier.gstin": fr}, {"supplier.gstin": ("33AABCT1234F1ZX", [_tok("x")], 0.99)}, _bundle())
+    assert out["supplier.gstin"].confidence == 0.75

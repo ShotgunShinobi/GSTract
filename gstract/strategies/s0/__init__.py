@@ -79,7 +79,7 @@ class Heuristic:
         if not rows_confirmed:
             for path, fr in f.found.items():
                 if path.startswith("line_items[") and fr.confidence >= 0.8:
-                    fr.confidence = 0.78
+                    fr.confidence, fr.decided_by = 0.78, "doubt:rows_unconfirmed"
         if words_text:
             grand = f.get("totals.grand_total")
             ok = grand is not None and words_amt is not None and abs(words_amt - grand) < 0.6
@@ -141,6 +141,8 @@ class Heuristic:
             if not f.found.get("recipient.gstin") and f.found.get("supplier.gstin"):
                 for k in ("supplier.gstin", "supplier.state_code"):  # the state code agreed with that guess
                     f.set_conf(k, min(f.conf(k), 0.75))
+                    if k in f.found:
+                        f.found[k].decided_by = "doubt:role_guess"
 
     @staticmethod
     def _cross_checks(f: Fields, bundle: DocumentBundle) -> None:
