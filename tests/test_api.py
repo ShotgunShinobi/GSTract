@@ -53,7 +53,12 @@ def test_auth_required(client):
     assert client.get("/healthz").json()["db"] == "ok"
 
 
-def test_upload_extract_review_flow(client, renderer):
+def test_upload_extract_review_flow(client, renderer, monkeypatch):
+    # S0 accepts most fields of a clean PDF; a strict threshold makes sure some go to review
+    monkeypatch.setenv("GSTRACT_CONFIDENCE_THRESHOLD", "0.995")
+    from gstract.settings import reset_settings
+
+    reset_settings()
     pdf = _pdf(renderer)
     r = client.post("/v1/documents", files={"file": ("inv.pdf", pdf, "application/pdf")}, headers=A)
     assert r.status_code == 202, r.text

@@ -34,7 +34,13 @@ EARLIEST = dt.date(2017, 7, 1)
 
 def _context_ok(seg: Seg, m: re.Match, not_re: re.Pattern) -> bool:
     before = seg.text[max(0, m.start() - 14):m.start()]
-    return not not_re.search(before)
+    if not_re.search(before):
+        return False
+    # a bare "No." is an invoice-number label only next to a date ("No. 993  Date 03/01/2026"),
+    # not in an address ("No. 124-A, Kurian Marg")
+    if re.fullmatch(r"\s*no\s*[.:]", m.group(0), re.I) and seg.line is not None:
+        return bool(re.search(r"(?<![a-z])(date|dt|dated)(?![a-z])", seg.line.text, re.I))
+    return True
 
 
 def _base_conf(tokens, where: str, base: float = 0.93) -> float:
@@ -47,6 +53,7 @@ def fix_invoice_number(text: str, ocr: bool) -> tuple[str, bool]:
     t = text.strip(".,;:")
     if not ocr:
         return t, False
+    t = re.sub(r"[^A-Za-z0-9/\-_.]", "", t)  # OCR noise such as "IN\\V/25-26/4201"
     fixed = list(t)
     for i, c in enumerate(t):
         prev = t[i - 1] if i else ""
@@ -81,9 +88,10 @@ def extract_header(lines: list[Line], f: Fields, bundle: DocumentBundle, today: 
             ocr = any(t.source == "ocr" for t in hit.tokens)
             value, repaired = fix_invoice_number(hit.text, ocr)
             conf = _base_conf(hit.tokens, hit.where) - (0.1 if repaired else 0) - (0.05 if lab == INVNO_LABELS[-1] else 0)
+            if ocr and token_conf(hit.tokens) < 0.93:
+                conf = min(conf, 0.78)  # no check character: an OCR'd number is trusted only when read cleanly
             f.put("invoice_number", value, hit.tokens, conf)
             break
-
     # invoice date
     for lab in DATE_LABELS:
         hit = find(lines, lab, DATE_RE, accept=lambda s, m: _context_ok(s, m, DATE_NOT), stop=max(1, len(lines) * 2 // 3))
@@ -102,7 +110,7 @@ def extract_header(lines: list[Line], f: Fields, bundle: DocumentBundle, today: 
                     break
 
     # place of supply
-    pos_lab = r"place\s+of\s+supply|(?<![a-z])pos(?![a-z])|आपूर्ति\s*का\s*स्थान|आपूत\s*का\s*स्थान|வழங்கும்\s*இடம்"
+    pos_lab = r"place\s+of\s+supply|(?<![a-z0-9])p\.?o\.?s\.?\s*[:\-]|आपूर्ति\s*का\s*स्थान|आपूत\s*का\s*स्थान|வழங்கும்\s*இடம்"
     hit = find(lines, pos_lab, r"^(\d{1,2}\b[^|]{0,30}|[A-Za-z][A-Za-z .&]{2,40})")
     if hit:
         code = None

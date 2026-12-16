@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from gstract.core.bundle import DocumentBundle, Token, union_box
 from gstract.gst.gstin import is_valid
+from gstract.gst.states import STATES
 from gstract.normalize import to_number
 from gstract.result import FieldResult
 
@@ -25,18 +26,24 @@ DATE_RE = re.compile(r"(\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}|\d{4}-\d{2}-
 GSTIN_LOOSE = re.compile(r"[0-9OIlSB]{2}[A-Z0-9]{5}[0-9OIlSBZG]{4}[A-Z0-9][A-Z0-9][Z2][A-Z0-9]")
 HSN_RE = re.compile(r"^\d{4}(?:\d{2}){0,2}$")
 
-_TO_DIGIT = str.maketrans("OIlSBZGQD", "011582600")
-_TO_ALPHA = str.maketrans("0158267", "OISBZGT")
+_TO_DIGIT = str.maketrans("OIlSBZGQDJ", "0115826001")
+_TO_ALPHA = str.maketrans("01582674", "OISBZGTA")
+_SYMBOLS = str.maketrans({")": "J", "]": "J", "}": "J", "|": "I", "!": "I", "$": "S", "₹": "B", "@": "0",
+                          "(": "C", "[": "C", "{": "C", "€": "E", "£": "E", "§": "S"})
 _DIGIT_POS = (0, 1, 7, 8, 9, 10)
 _ALPHA_POS = (2, 3, 4, 5, 6, 11)
 
 
 def repair_gstin(s: str) -> str | None:
-    """Fix OCR letter/digit swaps at positions whose class the GSTIN format fixes; None unless it then validates."""
-    s = re.sub(r"[^0-9A-Za-z]", "", s).upper()
+    """Undo OCR confusions where the GSTIN format fixes a character's class (O/0, I/1, S/5, B/8, J/1...).
+
+    Returns the GSTIN only if it then has a valid state code and check character. The check character is
+    never recomputed: it is what makes a repair trustworthy.
+    """
+    s = re.sub(r"[^0-9A-Za-z]", "", s.translate(_SYMBOLS)).upper()
     if len(s) != 15:
         return None
-    if is_valid(s):
+    if is_valid(s) and s[:2] in STATES:
         return s
     chars = list(s)
     for i in _DIGIT_POS:
@@ -46,27 +53,37 @@ def repair_gstin(s: str) -> str | None:
     if chars[13] == "2":
         chars[13] = "Z"
     fixed = "".join(chars)
-    return fixed if is_valid(fixed) else None
+    return fixed if is_valid(fixed) and fixed[:2] in STATES else None
 
 
 def gstins_in(text: str) -> list[tuple[str, int, int]]:
-    """Valid GSTINs in a text (after OCR repair), with their spans in the text with spaces removed mapped back."""
-    out = []
-    compact = []
-    idx = []
-    for i, c in enumerate(text):
-        if not c.isspace():
-            compact.append(c)
+    """Valid GSTINs in a text, with OCR repair, as (gstin, start, end) spans of the original text.
+
+    Scans 15-character runs; a 16-character run with one character OCR added is tried with each single
+    deletion.
+    """
+    chars, idx = [], []
+    for i, c in enumerate(text.translate(_SYMBOLS)):
+        if c.isalnum():
+            chars.append(c)
             idx.append(i)
-    s = "".join(compact)
+    s = "".join(chars)
+    out: list[tuple[str, int, int]] = []
     i = 0
     while i + 15 <= len(s):
-        g = repair_gstin(s[i:i + 15]) if s[i:i + 15].isalnum() else None
+        g = repair_gstin(s[i:i + 15])
         if g:
             out.append((g, idx[i], idx[i + 14] + 1))
             i += 15
-        else:
-            i += 1
+            continue
+        if i + 16 <= len(s) and re.match(r"[0-9OIlSB]{2}[A-Za-z]", s[i:i + 3]):
+            w = s[i:i + 16]
+            hits = {r for k in range(2, 16) if (r := repair_gstin(w[:k] + w[k + 1:]))}
+            if len(hits) == 1:  # exactly one deletion gives a valid GSTIN
+                out.append((hits.pop(), idx[i], idx[i + 15] + 1))
+                i += 16
+                continue
+        i += 1
     return out
 
 
@@ -123,7 +140,7 @@ class Fields:
 
 
 def token_conf(tokens: list[Token]) -> float:
-    """Reading confidence of a value: 1 for PDF text, the weakest OCR confidence otherwise."""
+    """Reading confidence of a value: the weakest token (PDF text is 1.0 unless marked unreliable)."""
     if not tokens:
         return 0.5
-    return min((t.conf if t.source == "ocr" else 1.0) for t in tokens)
+    return min(t.conf for t in tokens)

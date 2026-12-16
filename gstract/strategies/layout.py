@@ -132,7 +132,9 @@ def _indic_from_ocr(page) -> list[Token]:
                                    o.conf, o.source, o.id, o.size, o.color)
                     continue
                 used[id(best)] = len(out)
-                t = Token(best.text, t.page, t.bbox, t.conf, t.source, t.id, t.size, t.color)
+                t = Token(best.text, t.page, t.bbox, min(t.conf, best.conf + 0.1), t.source, t.id, t.size, t.color)
+            else:  # glyph-order text with no OCR reading to replace it: keep it, but as an unreliable reading
+                t = Token(t.text, t.page, t.bbox, 0.5, t.source, t.id, t.size, t.color)
         out.append(t)
     return out
 
@@ -158,24 +160,34 @@ def join_amounts(tokens: list[Token]) -> list[Token]:
 def build_lines(bundle: DocumentBundle) -> list[Line]:
     lines: list[Line] = []
     for p in bundle.pages:
-        for raw in group_lines(_indic_from_ocr(p)):
-            toks = join_amounts(rejoin(sorted(raw, key=lambda t: t.bbox[0])))
-            toks = [t for t in toks if clean(t.text).strip()]
-            if not toks:
-                continue
-            h = _height(toks)
-            ln = Line(toks, p.index, height=h, index=len(lines))
-            ln.line = ln
-            cur = [toks[0]]
-            for t in toks[1:]:
-                if t.bbox[0] - cur[-1].bbox[2] > SEG_GAP * h:
-                    ln.segs.append(Seg(cur, p.index, ln))
-                    cur = [t]
-                else:
-                    cur.append(t)
-            ln.segs.append(Seg(cur, p.index, ln))
-            lines.append(ln)
+        lines += lines_from_tokens(_indic_from_ocr(p), p.index, start=len(lines))
     return lines
+
+
+def lines_from_tokens(tokens: list[Token], page: int = 1, start: int = 0) -> list[Line]:
+    """Group one page's tokens into lines and cut each line into column segments."""
+    out: list[Line] = []
+    # OCR fragments read with almost no confidence ("ட", "-.", "ee") only split lines and add noise
+    tokens = [t for t in tokens if not (t.source == "ocr" and t.conf < 0.35 and len(re.sub(r"\W", "", t.text)) <= 2
+                                        and not re.search(r"\d", t.text) and t.text.lower() not in ("x", "×"))]
+    for raw in group_lines(tokens):
+        toks = join_amounts(rejoin(sorted(raw, key=lambda t: t.bbox[0])))
+        toks = [t for t in toks if clean(t.text).strip()]
+        if not toks:
+            continue
+        h = _height(toks)
+        ln = Line(toks, page, height=h, index=start + len(out))
+        ln.line = ln
+        cur = [toks[0]]
+        for t in toks[1:]:
+            if t.bbox[0] - cur[-1].bbox[2] > SEG_GAP * h:
+                ln.segs.append(Seg(cur, page, ln))
+                cur = [t]
+            else:
+                cur.append(t)
+        ln.segs.append(Seg(cur, page, ln))
+        out.append(ln)
+    return out
 
 
 @dataclass

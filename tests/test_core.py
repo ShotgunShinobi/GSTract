@@ -130,9 +130,16 @@ def test_born_digital_ingest_and_s0(renderer):
     assert bundle.input_kind == "born_digital" and bundle.pages[0].text_tokens
     res = _pipe(_policy("S0", retry=False)).run_bundle(bundle)
     inv = spec.invoice
-    assert res.fields["supplier.gstin"].value == inv.supplier.gstin
-    assert res.fields["invoice_number"].value == inv.invoice_number
-    assert res.fields["totals.grand_total"].value == pytest.approx(inv.totals.grand_total)
+    want = flatten(inv)
+    for f in CRITICAL_FIELDS:  # every critical field is right, and accepted only when right
+        got = res.fields[f]
+        if want[f] is None:
+            assert got.value is None, f
+        else:
+            assert got.value == pytest.approx(want[f]) if field_kind(f) == "amount" else got.value == want[f], f
+            assert got.status == "accepted", (f, got.decided_by)
+    rows = [k for k in want if k.startswith("line_items[") and k.endswith(".taxable_value")]
+    assert all(res.fields[k].value == pytest.approx(want[k]) for k in rows)
 
 
 # ------------------------------------------------------------------ pipeline with a fake model

@@ -159,14 +159,15 @@ class Solved:
     leftover: int = 0  # non-zero numbers the solution does not explain
 
 
-def solve(row: Row, cols: set[str]) -> Solved:
+def solve(row: Row, cols: set[str], table_decimals: bool = False) -> Solved:
     s = Solved()
     nums = [c for c in row.tail if c.kind in ("num", "pct")]
     s.unit = next((c for c in row.tail if c.kind == "unit"), None)
     s.hsn = next((c for c in row.tail if c.kind == "hsn"), None)
     vals = [c for c in nums if c.kind == "num"]
     # amounts print with two decimals; OCR that drops a decimal point ("81.00" -> "8100") must not pass
-    decimals = sum(1 for c in vals if re.search(r"\.\d{2}$", c.text)) >= 2
+    # the table prints amounts with two decimals (judged over all rows, or this row alone)
+    decimals = table_decimals or sum(1 for c in vals if re.search(r"\.\d{2}$", c.text)) >= 2
 
     def fmt_ok(c: Cell) -> bool:
         return not decimals or bool(re.search(r"\.\d{2}$", c.text))
@@ -183,8 +184,8 @@ def solve(row: Row, cols: set[str]) -> Solved:
             cand = ((j - i - 1) + (k - j - 1), 0, i, j, None, k)
         else:
             for d in range(j + 1, k):
-                dv = vals[d].value
-                if dv is not None and dv > 0 and _near(q * r - dv, t):
+                dv = abs(vals[d].value or 0)  # discounts print as "136.50" or "-136.50"
+                if dv > 0 and _near(q * r - dv, t):
                     cand = ((j - i - 1) + (k - j - 2), 1, i, j, d, k)
                     break
         # cells next to each other win: a stray 1 × 1,166.02 = 1,166.02 from tax columns must not
@@ -194,12 +195,18 @@ def solve(row: Row, cols: set[str]) -> Solved:
         _, _, i, j, d, k = best
         s.qty, s.rate, s.taxable = vals[i], vals[j], vals[k]
         s.disc = vals[d] if d is not None else None
+        if s.disc is None:  # a printed zero discount between rate and amount
+            zeros = [vals[x] for x in range(j + 1, k) if vals[x].value == 0 and "." in vals[x].text]
+            s.disc = zeros[0] if zeros else None
         s.exact = True
     used = {id(c) for c in (s.qty, s.rate, s.taxable, s.disc) if c is not None}
     if s.taxable is not None and s.taxable.value:
         t = s.taxable.value
-        rest = [c for c in nums if id(c) not in used]
-        rate_cells = [c for c in rest if c.value is not None and c.value in GST_RATES]
+        # tax columns come after the rate; numbers before the quantity are part of the description
+        after = row.tail.index(s.rate) if s.rate is not None else -1
+        rest = [c for c in nums if id(c) not in used and row.tail.index(c) > after]
+        # a printed rate is a GST slab, or half of one (CGST and SGST columns each show half)
+        rate_cells = [c for c in rest if c.value is not None and (c.value in GST_RATES or c.value * 2 in GST_RATES)]
         # "CGST 9 | amt | SGST 9 | amt": two equal half-rates, each with its own amount
         for a, b in combinations(rate_cells, 2):
             hv = a.value or 0.0
@@ -232,6 +239,15 @@ def solve(row: Row, cols: set[str]) -> Solved:
                 if len(half_rate) >= 2:
                     s.gst, s.gst_value, s.cgst, s.sgst = rc, rv, half_rate[0], half_rate[1]
                     break
+        if s.gst is None:  # zero-rated: a 0 rate with 0.00 tax amounts
+            zero_rate = [c for c in rate_cells if c.value == 0 and "." not in c.text]
+            zero_amt = [c for c in rest if c.kind == "num" and c.value == 0 and "." in c.text and c not in zero_rate]
+            if zero_rate and zero_amt:
+                s.gst, s.gst_value = zero_rate[0], 0.0
+                if len(zero_amt) >= 2 and "cgst" in cols:
+                    s.cgst, s.sgst = zero_amt[0], zero_amt[1]
+                elif "igst" in cols and "cgst" not in cols:
+                    s.igst = zero_amt[0]
         if s.gst is None:  # no tax amounts: a rate marked "%" or the one number in a GST% column
             pcts = [c for c in rate_cells if c.kind == "pct"]
             if len(pcts) == 1:
@@ -297,7 +313,7 @@ def parse_table(lines: list[Line]) -> Table:
                 stop = i
                 break
         spans.append((h + 1 if headers else h, stop))
-    rows: list[tuple[Row, Solved]] = []
+    rows: list[tuple[Row, Solved | None]] = []
     for a, b in spans:
         pending: list[Token] = []
         pend_y: float | None = None
@@ -330,11 +346,14 @@ def parse_table(lines: list[Line]) -> Table:
                 pending = []
             if len([c for c in row.tail if c.kind in ("num", "pct")]) < 2:
                 continue
-            rows.append((row, solve(row, cols)))
+            rows.append((row, None))
         if pending and rows and rows[-1][0].desc and headers and rows[-1][0].line is not None and \
                 pend_y is not None and pend_y - rows[-1][0].line.y1 < 2.2 * rows[-1][0].line.height:
             rows[-1][0].desc.extend(pending)
-    return Table(rows, cols, bool(headers))
+    cells = [c for r, _ in rows for c in r.tail if c.kind == "num" and c.value and c.value >= 10]
+    table_decimals = len(cells) >= 4 and sum(bool(re.search(r"\.\d{2}$", c.text)) for c in cells) >= 0.6 * len(cells)
+    solved = [(r, solve(r, cols, table_decimals)) for r, _ in rows]
+    return Table(solved, cols, bool(headers))
 
 
 def _looks_like_row(ln: Line) -> bool:
@@ -357,13 +376,14 @@ def emit(table: Table, f: Fields, absent_conf: float) -> int:
                            ("cgst", s.cgst), ("sgst", s.sgst), ("igst", s.igst)):
             if cell is not None and cell.value is not None:
                 ocr = 0.3 * (1 - token_conf([cell.token])) if not s.exact else 0.0
-                f.put(f"{p}.{name}", cell.value, [cell.token], rc - ocr)
+                value = abs(cell.value) if name == "discount" else cell.value
+                f.put(f"{p}.{name}", value, [cell.token], rc - ocr)
         if s.gst is not None and s.gst_value is not None:
             f.put(f"{p}.gst_rate", s.gst_value, [s.gst.token], (0.93 if s.exact else 0.6) - 0.3 * (1 - token_conf([s.gst.token])))
         if s.unit is not None:
             f.put(f"{p}.unit", s.unit.text, [s.unit.token], 0.92 - 0.6 * (1 - token_conf([s.unit.token])))
         if s.hsn is not None:
-            f.put(f"{p}.hsn_sac", s.hsn.text, [s.hsn.token], 0.92 - 0.8 * (1 - token_conf([s.hsn.token])))
+            f.put(f"{p}.hsn_sac", s.hsn.text, [s.hsn.token], 0.92 - 1.4 * (1 - token_conf([s.hsn.token])))
         # columns the header does not have are not printed
         if table.header_found:
             absent = {"hsn_sac": "hsn", "discount": "disc", "unit": "unit", "cgst": "cgst", "sgst": "sgst",
@@ -380,5 +400,13 @@ def emit(table: Table, f: Fields, absent_conf: float) -> int:
                     f.none(f"{p}.{name}", 0.9)
         if s.exact and s.leftover == 0:
             f.none(f"{p}.cess", 0.9)
+            if s.gst is not None and not (s.cgst or s.sgst or s.igst):
+                for name in ("cgst", "sgst", "igst"):  # a rate but no tax amounts: none are printed
+                    f.none(f"{p}.{name}", 0.88)
+            # every number explained and no unit / HSN cell in the row: they are not printed
+            if s.unit is None and not any(c.kind == "unit" for c in row.tail):
+                f.none(f"{p}.unit", 0.88)
+            if s.hsn is None:
+                f.none(f"{p}.hsn_sac", 0.88)
         n += 1
     return n

@@ -20,7 +20,7 @@ from gstract.strategies.base import RetryHint
 from gstract.strategies.layout import build_lines, find
 from gstract.strategies.s0.common import Fields, gstins_in, repair_gstin, token_conf
 from gstract.strategies.s0.header import extract_header
-from gstract.strategies.s0.parties import extract_parties
+from gstract.strategies.s0.parties import RECIP, extract_parties
 from gstract.strategies.s0.table import emit, parse_table
 from gstract.strategies.s0.totals import amount_in_words, collect, reconcile, unlabeled_amounts
 
@@ -58,7 +58,7 @@ class Heuristic:
         absent = 0.93 if q >= 0.999 else 0.62
         extract_header(lines, f, bundle, self.today, absent)
         blocks = extract_parties(lines, f, absent)
-        self._gstins(lines, f, blocks)
+        self._gstins(lines, f, blocks, absent)
         table = parse_table(lines)
         n = emit(table, f, absent)
         table_end = (max(r.line.index for r, _ in table.rows if r.line is not None) + 1) if table.rows else 0
@@ -89,13 +89,16 @@ class Heuristic:
                               usage=Usage(calls=0))
 
     @staticmethod
-    def _gstins(lines, f: Fields, blocks) -> None:
+    def _gstins(lines, f: Fields, blocks, absent: float) -> None:
         """GSTINs outside the recipient/consignee blocks belong to the supplier (first one wins)."""
         for ln in lines:
             for seg in ln.segs:
                 for g, a, b in gstins_in(seg.text):
                     toks = seg.tokens_in(a, b)
                     x = toks[0].bbox[0] if toks else seg.x0
+                    if RECIP.search(seg.text[:a]) and f.get("recipient.gstin") is None:  # "Cust. GSTIN: ..."
+                        f.put("recipient.gstin", g, toks, 0.92 - 0.6 * (1 - token_conf(toks)))
+                        continue
                     if any(blk.contains(ln.index, x) for blk in blocks):
                         if blocks and f.get("recipient.gstin") is None and blocks[0].contains(ln.index, x):
                             f.put("recipient.gstin", g, toks, 0.9 - 0.6 * (1 - token_conf(toks)))
@@ -104,8 +107,12 @@ class Heuristic:
                         continue
                     if f.get("supplier.gstin") is None:
                         f.put("supplier.gstin", g, toks, 0.92 - 0.6 * (1 - token_conf(toks)))
-        if f.get("recipient.gstin") is None and blocks:
-            f.none("recipient.gstin", 0.75)
+        if f.get("recipient.gstin") is None:
+            n_gstin = sum(len(gstins_in(seg.text)) for ln in lines for seg in ln.segs)
+            labels = sum(1 for ln in lines if re.search(r"gstin|gst\s*no", ln.text, re.I))
+            # only the supplier's GSTIN is printed: no recipient GSTIN
+            if n_gstin <= 1 and labels <= 1:
+                f.none("recipient.gstin", absent)
         if f.get("supplier.state_code") is None:  # "State Code" label with the value below (header grids)
             hit = find(lines, r"state\s*code|राज्य\s*कोड", r"^(\d{2})(?!\d)")
             if hit and hit.text in STATES and not any(b.contains(hit.line.index, hit.seg.x0) for b in blocks):

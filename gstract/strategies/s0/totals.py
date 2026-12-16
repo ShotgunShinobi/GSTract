@@ -33,7 +33,7 @@ LABELS = {
 }
 LABEL_RE = {k: re.compile(v, re.I) for k, v in LABELS.items()}
 WORDS_LABEL = re.compile(r"(?:total\s+invoice\s+value\s*)?\(?(?:amount|amt)?\s*(?:rupees\s+)?in\s+words\)?\s*[:\-]?|"
-                         r"शब्दों\s*में\s*/?|शब्द\s*म\s*/?", re.I)
+                         r"शब्द\S*\s*म\S*\s*/?", re.I)  # "शब्दों में /" (and its broken-ligature PDF form)
 TAX_KEYS = ("cgst", "sgst", "igst", "cess")
 
 
@@ -46,6 +46,7 @@ class Cand:
 
 
 def collect(lines: list[Line], start: int) -> dict[str, list[Cand]]:
+    """Labelled amounts below the table."""
     out: dict[str, list[Cand]] = {k: [] for k in LABELS}
     for i in range(start, len(lines)):
         for key, lab in LABEL_RE.items():
@@ -197,7 +198,9 @@ def reconcile(c: dict[str, list[Cand]], line_taxable: float | None, line_tax: di
         if x is None:
             continue
         reading = token_conf(x.tokens) if x.tokens else 1.0
-        if x.where == "derived" or x.label == "unlabeled":
+        if x.where == "derived":  # implied by another printed value and confirmed by an independent check
+            conf = 0.92 if k in confirmed else 0.75
+        elif x.label == "unlabeled":  # a bare amount needs two checks
             conf = 0.92 if (strong and k in confirmed) else 0.75
         elif k in confirmed:
             conf = 0.96 if (strong or x.where != "below") else 0.9

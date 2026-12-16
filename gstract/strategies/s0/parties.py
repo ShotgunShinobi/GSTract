@@ -161,6 +161,21 @@ def find_blocks(lines: list[Line], pattern: re.Pattern, skip: re.Pattern | None 
     return out
 
 
+def _same_band_prefix(lines: list[Line], seg: Seg) -> list[Token]:
+    """Words of the same heading that OCR line grouping put on a neighbouring line ("Sri" | "Enterprises")."""
+    h = max(t.bbox[3] - t.bbox[1] for t in seg.tokens)
+    cy = (seg.y0 + seg.y1) / 2
+    out: list[Token] = []
+    x = seg.x0
+    cands = [t for ln in lines if ln is not seg.line and ln.page == seg.page for t in ln.tokens
+             if abs((t.bbox[1] + t.bbox[3]) / 2 - cy) < 0.35 * h and (t.bbox[3] - t.bbox[1]) > 0.7 * h]
+    for t in sorted(cands, key=lambda t: -t.bbox[2]):
+        if t.bbox[2] <= x and x - t.bbox[2] < 1.2 * h:
+            out.insert(0, t)
+            x = t.bbox[0]
+    return out
+
+
 def letterhead(lines: list[Line], stop: int) -> tuple[Seg | None, int]:
     """The supplier's name segment at the top of page 1: the tallest plain text above `stop`."""
     best, best_h, best_i = None, 0.0, -1
@@ -186,9 +201,28 @@ def extract_parties(lines: list[Line], f: Fields, absent_conf: float) -> list[Bl
     supps = find_blocks(lines, SUPP)
     if recips:
         read_block(recips[0], f, "recipient", 0.92)
+        # what the block does not contain is not printed for the recipient
+        blk_text = " ".join(t.text for t in recips[0].head) + " " + \
+            " ".join(t.text for _, toks in recips[0].lines for t in toks)
+        if f.get("recipient.address") is None and len(recips[0].lines) <= (0 if recips[0].head else 1):
+            f.none("recipient.address", absent_conf)
+        if f.get("recipient.state_code") is None and not re.search(r"code|state", blk_text, re.I):
+            f.none("recipient.state_code", absent_conf)
+        if f.get("recipient.gstin") is None and not re.search(r"gst|uin", blk_text, re.I):
+            f.none("recipient.gstin", absent_conf)
     else:
+        # receipts may print the customer with no label, at the right of a header line
+        # ("Cashier: Counter 2      Veda Anand", "Cashier: Priya      Walk-in Customer")
+        header = lines[:max(1, len(lines) // 2)]
+        unlabeled = [seg for ln in header for seg in ln.segs[1:]
+                     if re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,40}", seg.text.strip()) and not TITLE.search(seg.text)
+                     and not FIELD_LINE.search(seg.text) and not STOP_LINE.search(seg.text)]
+        named = [seg for seg in unlabeled if re.fullmatch(r"(?:[A-Z][a-z]+\s+){1,3}[A-Z][a-z]+", seg.text.strip())
+                 or (seg.line is not None and re.search(r"cashier|counter|served\s+by", seg.line.segs[0].text, re.I))]
+        if named:  # a layout guess: offered for review, never accepted on its own
+            f.put("recipient.name", named[0].text.strip(), named[0].tokens, 0.72)
         for k in ("name", "address", "state_code"):
-            f.none(f"recipient.{k}", absent_conf)
+            f.none(f"recipient.{k}", 0.6 if unlabeled else absent_conf)
     other = recips[:1] + ships
 
     if supps:
@@ -202,12 +236,21 @@ def extract_parties(lines: list[Line], f: Fields, absent_conf: float) -> list[Bl
             break
     seg, si = letterhead(lines, max(stop, 1))
     if seg is not None:
-        name = TITLE.sub("", seg.text).strip(" /|-") if TITLE.search(seg.text) else seg.text
-        f.put("supplier.name", name.strip(), seg.tokens, 0.86 - 0.6 * (1 - token_conf(seg.tokens)))
+        name_toks = _same_band_prefix(lines, seg) + seg.tokens
+        name = " ".join(t.text for t in name_toks)
+        name = TITLE.sub("", name).strip(" /|-") if TITLE.search(name) else name
+        ocr = any(t.source == "ocr" for t in name_toks)
+        # names have no check; on OCR'd pages a reading is trusted only when it is clean
+        f.put("supplier.name", name.strip(), name_toks, (0.82 if ocr else 0.86) - 0.8 * (1 - token_conf(name_toks)))
         addr: list[list[Token]] = []
         x0, x1 = seg.x0 - 0.03, max(seg.x1 + 0.03, seg.x0 + 0.3)
+        centre = (seg.x0 + seg.x1) / 2
+        centred = abs(centre - 0.5) < 0.06
         for ln in lines[si + 1: stop if stop > si + 1 else si + 6]:
-            toks = [t for t in ln.tokens if x0 <= t.bbox[0] <= x1 or x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1]
+            if centred and abs((ln.x0 + ln.x1) / 2 - centre) < 0.06:
+                toks = list(ln.tokens)  # centred letterhead: the whole centred line
+            else:
+                toks = [t for t in ln.tokens if x0 <= t.bbox[0] <= x1 or x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1]
             text = _text(toks)
             if not toks or TITLE.search(text) and len(TITLE.sub("", text).strip()) < 4:
                 if addr:
@@ -233,4 +276,8 @@ def extract_parties(lines: list[Line], f: Fields, absent_conf: float) -> list[Bl
                 f.put("supplier.state_code", m.group(1), ln.tokens_in(m.start(1), m.end(1)),
                       0.9 - 0.6 * (1 - token_conf(ln.tokens)))
                 break
+    if f.get("supplier.state_code") is None and not any(STATE_CODE.search(ln.text) or
+                                                        re.search(r"state\s*code|राज्य\s*कोड", ln.text, re.I)
+                                                        for ln in lines):
+        f.none("supplier.state_code", absent_conf)
     return other
