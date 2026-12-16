@@ -18,8 +18,13 @@ policies:
     max_attempts: 3
 
   offline:
-    description: No model calls (heuristic baseline). Works without any API key.
+    description: No model calls (rules only). Works without any API key.
     routes: {born_digital: [S0], scan: [S0], photo: [S0]}
+    retry: false
+
+  offline-ml:
+    description: Rules plus the local layout model (CPU, no network). Works without any API key.
+    routes: {born_digital: [S0M], scan: [S0M], photo: [S0M]}
     retry: false
 
   frontier:

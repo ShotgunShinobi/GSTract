@@ -13,7 +13,7 @@ RUN useradd --create-home --uid 10001 gstract
 WORKDIR /srv
 COPY pyproject.toml README.md ./
 COPY gstract ./gstract
-RUN pip install '.[postgres,otel]'
+RUN pip install '.[postgres,otel,ml]'
 COPY web ./web
 COPY datasets ./datasets
 RUN mkdir -p /srv/var /srv/runs /srv/data && chown -R gstract:gstract /srv

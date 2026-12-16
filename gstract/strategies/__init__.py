@@ -6,7 +6,8 @@ from gstract.core.cache import ResponseCache, SpendLedger
 from gstract.strategies.base import RetryHint, Strategy, label
 
 NAMES = {
-    "S0": "Heuristic baseline (no model)",
+    "S0": "Rules: layout parsing, arithmetic, GST checks (no model)",
+    "S0M": "Rules + local layout model as a second reading (no network)",
     "S1": "Parser + LLM",
     "S2": "VLM direct",
     "S3": "Hybrid: OCR words + image",
@@ -23,6 +24,10 @@ def make_strategy(step: str, cache: ResponseCache | None = None, ledger: SpendLe
         from gstract.strategies.s0 import Heuristic
 
         return Heuristic()
+    if name == "S0M":
+        from gstract.strategies.s0.learned import LayoutHeuristic
+
+        return LayoutHeuristic()
     if name == "S1":
         from gstract.strategies.s1_parser_llm import ParserLLM
 

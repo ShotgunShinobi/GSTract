@@ -11,7 +11,7 @@ help:
 
 install: ## venv + all extras + Chromium for the generator (needs uv; tesseract with hin and tam)
 	uv venv --python 3.12 $(VENV)
-	uv pip install -p $(VENV) -e '.[generator,postgres,otel,dev]'
+	uv pip install -p $(VENV) -e '.[generator,postgres,otel,dev,ml]'
 	$(VENV)/bin/python -m playwright install chromium
 
 data: ## generate every synthetic split (dev, test, adversarial, smoke)

@@ -115,6 +115,15 @@ def cmd_export_finetune(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_train_layout(a: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from gstract.strategies.s0.model import train_from_split
+
+    print(json.dumps(train_from_split(a.split, a.workers, a.rounds, Path(a.out) if a.out else None), indent=2))
+    return 0
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from gstract.worker.jobs import run_worker
 
@@ -187,6 +196,13 @@ def main(argv: list[str] | None = None) -> int:
     ft.add_argument("--model", default="qwen-vl", help="models.yaml entry whose image limits to apply")
     ft.add_argument("--limit", type=int, default=None)
     ft.set_defaults(fn=cmd_export_finetune)
+
+    tl = sub.add_parser("train-layout", help="train the local layout model (S0M) on a generated split")
+    tl.add_argument("--split", default="dev")
+    tl.add_argument("--workers", type=int, default=4)
+    tl.add_argument("--rounds", type=int, default=100)
+    tl.add_argument("--out", default=None, help="model file (default: gstract/config/layout_model.txt.gz)")
+    tl.set_defaults(fn=cmd_train_layout)
 
     w = sub.add_parser("worker", help="run a job worker")
     w.add_argument("--burst", action="store_true")

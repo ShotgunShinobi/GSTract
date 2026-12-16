@@ -150,6 +150,7 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
         "settings": {"confidence_threshold": s.confidence_threshold, "dpi": s.dpi, "ocr_langs": cfg.ocr_langs,
                      "security_scan": cfg.security_scan},
         "tools": {"python": sys.version.split()[0], "tesseract": tess},
+        "layout_model": _layout_model_hash(),
         "command": " ".join(sys.argv),
     }
 
@@ -232,6 +233,12 @@ def _update_index(summary: dict) -> None:
                          for j in summary["jobs"]]})
     idx_path.parent.mkdir(parents=True, exist_ok=True)
     idx_path.write_text(json.dumps(idx, indent=2))
+
+
+def _layout_model_hash() -> str | None:
+    from gstract.strategies.s0.model import MODEL_PATH
+
+    return hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()[:12] if MODEL_PATH.exists() else None
 
 
 def load_run(run: str) -> dict:

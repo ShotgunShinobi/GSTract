@@ -24,7 +24,7 @@ jobs:
       - name: Install
         run: |
           uv venv --python 3.12 .venv
-          uv pip install -p .venv -e '.[generator,dev]'
+          uv pip install -p .venv -e '.[generator,dev,ml]'
           .venv/bin/python -m playwright install --with-deps chromium
       - name: Lint
         run: .venv/bin/ruff check gstract tests
@@ -48,7 +48,7 @@ jobs:
       - name: Install
         run: |
           uv venv --python 3.12 .venv
-          uv pip install -p .venv -e '.[generator]'
+          uv pip install -p .venv -e '.[generator,ml]'
           .venv/bin/python -m playwright install --with-deps chromium
       - name: Restore OCR and model-response caches
         uses: actions/cache@v4
@@ -60,8 +60,8 @@ jobs:
         run: .venv/bin/gstract materialize smoke --workers 4
       - name: Smoke eval
         run: |
-          POLICIES=offline
-          if [ -n "$ANTHROPIC_API_KEY" ]; then POLICIES=offline,cascade; fi
+          POLICIES=offline,offline-ml
+          if [ -n "$ANTHROPIC_API_KEY" ]; then POLICIES=offline,offline-ml,cascade; fi
           .venv/bin/gstract eval --datasets smoke --policies "$POLICIES" --workers 4 --name ci --report
       - name: Gate
         run: .venv/bin/gstract gate --run latest
