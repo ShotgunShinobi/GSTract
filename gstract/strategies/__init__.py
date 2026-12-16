@@ -20,7 +20,7 @@ def make_strategy(step: str, cache: ResponseCache | None = None, ledger: SpendLe
     name, _, model = step.partition(":")
     name = name.upper()
     if name == "S0":
-        from gstract.strategies.s0_heuristic import Heuristic
+        from gstract.strategies.s0 import Heuristic
 
         return Heuristic()
     if name == "S1":

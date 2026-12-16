@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from gstract.schema import field_kind
+
 
 @pytest.fixture
 def client(monkeypatch, isolated_var):
@@ -76,9 +78,11 @@ def test_upload_extract_review_flow(client, renderer):
     assert queue and all(i["job_id"] == job_id for i in queue)
     assert client.get("/v1/review/queue", headers=B).json()["count"] == 0
     item = queue[0]
-    out = client.post(f"/v1/review/{item['field_result_id']}", json={"action": "correct", "value": "X-1"},
+    # a correction is coerced to the field's type: amounts become numbers, IDs and text stay as typed
+    sent, want = ("1,234.50", 1234.5) if field_kind(item["path"]) == "amount" else ("X-1", "X-1")
+    out = client.post(f"/v1/review/{item['field_result_id']}", json={"action": "correct", "value": sent},
                       headers=A).json()
-    assert out["status"] == "accepted" and out["value"] == "X-1"
+    assert out["status"] == "accepted" and out["value"] == want
     res2 = client.get(f"/v1/jobs/{job_id}/result", headers=A).json()
     assert res2["fields"][item["path"]]["decided_by"] == "review"
     # resolve the rest; the job completes

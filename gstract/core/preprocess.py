@@ -386,19 +386,52 @@ def ocr_ready(img: np.ndarray, normalize_light: bool = True) -> np.ndarray:
     return gray
 
 
+def remove_rules(gray: np.ndarray) -> np.ndarray:
+    """Erase table ruling lines (long thin horizontal/vertical strokes) that Tesseract reads as | [ ] and that
+    make it drop whole table rows. Filled header bands are inverted to dark-on-light first."""
+    g = gray.copy()
+    h, w = g.shape
+    # dark filled bands (table headers with white text): invert so their text survives line removal
+    dark = (g < 110).astype(np.uint8)
+    rows = dark.mean(axis=1)
+    band = rows > 0.5
+    if band.any():
+        k = max(3, h // 400)
+        band = np.convolve(band.astype(float), np.ones(k) / k, mode="same") > 0.5
+        g[band] = 255 - g[band]
+    ink = cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 15)
+    lines = np.zeros_like(ink)
+    for kern in ((max(40, w // 25), 1), (1, max(40, h // 40))):
+        opened = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kern))
+        lines = cv2.bitwise_or(lines, opened)
+    lines = cv2.dilate(lines, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)))
+    g[lines > 0] = 255
+    return g
+
+
 def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: bool = True) -> list[Token]:
-    # psm 6 (one uniform block) holds up far better than automatic layout on photos and noisy scans
-    psm = "6" if prepare else "3"
+    """OCR one page.
+
+    Born-digital renders (prepare=False) get one automatic-layout pass; they are OCR'd only for the security
+    scan. Scans and photos get lighting normalisation and ruling-line removal, then two passes merged by
+    confidence: a whole-block pass in every configured language (keeps Hindi/Tamil text and reading order)
+    and an English sparse-text pass (reads table cells and boxed values the block pass garbles).
+    """
     if prepare:
-        img = ocr_ready(img)
-    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{langs}|{psm}|v1".encode()).hexdigest()
+        img = remove_rules(ocr_ready(img))
+        passes = [(langs, "6"), ("eng", "11")]
+    else:
+        passes = [(langs, "3")]
+    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{passes}|v2".encode()).hexdigest()
     cache = settings().cache_dir / "ocr" / key[:2] / f"{key}.json"
     if cache.exists():
         try:
             return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text())]
         except (OSError, ValueError, IndexError):
             pass
-    out = _tesseract(img, page, langs, psm)
+    out = _tesseract(img, page, *passes[0])
+    for lg, psm in passes[1:]:
+        out = merge_ocr(out, _tesseract(img, page, lg, psm))
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
@@ -406,6 +439,51 @@ def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: 
         tmp.replace(cache)
     except OSError:
         pass
+    return out
+
+
+def merge_ocr(a: list[Token], b: list[Token], overlap: float = 0.4) -> list[Token]:
+    """Merge two OCR passes of the same image. Overlapping tokens form clusters; in each cluster the pass with
+    the higher mean confidence wins. Tokens only one pass saw are kept."""
+    toks = [(0, t) for t in a] + [(1, t) for t in b]
+    parent = list(range(len(toks)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def area(bx) -> float:
+        return max(0.0, bx[2] - bx[0]) * max(0.0, bx[3] - bx[1])
+
+    order = sorted(range(len(toks)), key=lambda i: toks[i][1].bbox[0])
+    for n, i in enumerate(order):  # sweep by x so only nearby pairs are compared
+        bi = toks[i][1].bbox
+        for j in order[n + 1:]:
+            bj = toks[j][1].bbox
+            if bj[0] > bi[2]:
+                break
+            if toks[i][0] == toks[j][0]:
+                continue
+            ix = min(bi[2], bj[2]) - max(bi[0], bj[0])
+            iy = min(bi[3], bj[3]) - max(bi[1], bj[1])
+            if ix > 0 and iy > 0 and ix * iy > overlap * max(1e-9, min(area(bi), area(bj))):
+                parent[find(i)] = find(j)
+    clusters: dict[int, list[int]] = {}
+    for i in range(len(toks)):
+        clusters.setdefault(find(i), []).append(i)
+    out: list[Token] = []
+    for members in clusters.values():
+        by_pass: dict[int, list[Token]] = {}
+        for i in members:
+            by_pass.setdefault(toks[i][0], []).append(toks[i][1])
+        if len(by_pass) == 1:
+            out.extend(next(iter(by_pass.values())))
+            continue
+        score = {k: sum(t.conf for t in v) / len(v) for k, v in by_pass.items()}
+        out.extend(by_pass[max(score, key=lambda k: (score[k], -k))])
+    out.sort(key=lambda t: (t.bbox[1], t.bbox[0]))
     return out
 
 
