@@ -29,7 +29,7 @@ Everything except the model strategies:
 
 - the synthetic generator and datasets;
 - ingestion, OCR and the security scan;
-- the S0 heuristic baseline (policy `offline`);
+- S0, the rule-based extractor (policy `offline`): OCR, layout parsing and GST arithmetic, no model;
 - the rules, the eval harness, reports and the CI gate;
 - the API, workers, review queue and web UI.
 
@@ -98,7 +98,7 @@ Every strategy implements `extract(bundle, schema) -> StrategyOutput` (`gstract/
 
 | | Strategy | Evidence |
 |---|---|---|
-| S0 | Regex and layout heuristics over PDF text or OCR. No model; this is the floor. | token boxes |
+| S0 | Rule-based: layout parsing, arithmetic and GST rules over PDF text or OCR. No model, no network ([how it works](#s0-the-rule-based-extractor)). | token boxes |
 | S1 | Layout text with token ids → LLM. Born-digital PDFs. | cited token ids |
 | S2 | Page images → vision model | pixel boxes |
 | S3 | Hybrid: OCR tokens with ids + page images. Citations are checked against the tokens. | cited token ids |
@@ -114,6 +114,35 @@ Policies live in `gstract/config/policies.yaml`. `cascade` goes cheapest first:
 When a retryable rule fails, the same strategy gets one targeted retry, with the failing rule and an
 upscaled crop. If the result still fails, or a critical field is below the confidence threshold, the
 router escalates. The best candidate wins. Sonnet and Opus calls use server-side refusal fallbacks.
+
+## S0: the rule-based extractor
+
+S0 (`gstract/strategies/s0/`) needs no model and no network. It is built so that every value it accepts has
+been checked against something else printed on the invoice.
+
+1. **OCR** (scans and photos, `core/preprocess.py`):
+   - table ruling lines are erased first, because Tesseract reads them as `| [ ]` and drops whole rows;
+   - then a whole-page pass in English, Hindi and Tamil is merged, word by word and by confidence, with an English sparse-text pass that reads table cells and boxed values well.
+
+   On a 48-document probe this raised the share of ground-truth values present in the OCR text from 55% to 86%. Each pass times out after 60 s.
+2. **Layout** (`strategies/layout.py`):
+   - words are grouped into lines, and each line is cut into column segments wherever the gap is large, so side-by-side blocks stay apart;
+   - per-character PDF text (handwriting fonts) is rejoined;
+   - OCR's "404 60" becomes "404.60";
+   - Hindi and Tamil words come from OCR where the PDF text layer stores glyphs in visual order;
+   - a value is looked for after its label, then in the next segment, then directly below it (label rows over value rows).
+3. **Fields:**
+   - header fields come from their labels;
+   - the supplier and recipient come from blocks bounded to their own column, or the letterhead;
+   - line items: quantity, rate, discount, taxable value, GST rate and tax amounts are assigned **by arithmetic** (quantity × rate − discount = taxable; tax = taxable × a GST slab, or half of one for CGST/SGST), not by column position;
+   - totals: every labelled amount below the table is a candidate.
+4. **Repair and confidence:**
+   - the totals are chosen so the invoice adds up. The checks are: line items sum to the taxable total; taxable + taxes + round-off = grand total; the grand total equals the amount in words; CGST = SGST. A value missing or misread on one line can be recovered from another (the grand total from the words, say), but only when a second, independent check confirms it.
+   - GSTINs are repaired for OCR confusions (O/0, I/1, J/")", B/"₹", one extra character) and accepted only with a valid state code and check character.
+   - A signed e-invoice QR confirms the GSTINs, number, date and total.
+   - Line items are trusted when they add up to the confirmed total.
+   - Free text (names, addresses, descriptions) and OCR'd numbers without a checksum are trusted only when read cleanly in an unambiguous place.
+   - A field is reported as "not printed" with confidence only when the structure shows it, for example no state-code label on exact text, or a row whose arithmetic explains every number.
 
 ## Validation rules
 
@@ -184,7 +213,9 @@ leaderboard, slice tables and a failure gallery that shows the true box next to 
 
 ## Results
 
-Measured here: the **S0 heuristic baseline** (policy `offline`, no model). Run `20261215-193021-s0-baseline-5ab6c81` at commit `5ab6c81`, 4 CPU cores. Cost is $0 per page.
+Measured here: **S0**, the rule-based extractor (policy `offline`, no model, $0 per page). Run
+`20261216-145456-s0-v2-5780b59` at commit `5780b59`, 4 CPU cores. S0 was developed on the dev split
+(templates A–F); templates G–J in the test split were held out.
 
 The model policies (`cascade`, `frontier`, S1–S4) have **not been run**: this environment has no
 credentials. Their code paths are covered by tests against a fake client. To produce their numbers, run:
@@ -196,54 +227,76 @@ ant auth login   # or set ANTHROPIC_API_KEY
 
 | Split | Docs | Field acc. | Critical acc. | Line F1 | STP | Silent errors | Fields to review | p50 / p95 per page |
 |---|---|---|---|---|---|---|---|---|
-| smoke | 50 | 29.0% | 52.0% | 13.2% | 0.0% | 0.8% | 55.5% | 0.62 s / 1.46 s |
-| dev | 300 | 27.9% | 51.0% | 12.0% | 0.0% | 0.5% | 51.3% | 0.52 s / 1.54 s |
-| test | 500 | 25.5% | 53.9% | 7.7% | 0.0% | 0.9% | 42.6% | 0.40 s / 1.44 s |
-| adversarial | 50 | 37.7% | 65.8% | 13.3% | 0.0% | 0.2% | 68.1% | 0.42 s / 1.04 s |
+| smoke | 50 | 67.5% | 82.0% | 53.5% | 14.0% | 0.3% | 39.6% | 0.69 s / 1.84 s |
+| dev | 300 | 65.7% | 81.6% | 60.4% | 15.0% | 0.2% | 31.7% | 0.61 s / 1.72 s |
+| test | 500 | 40.5% | 61.4% | 20.8% | 0.0% | 1.7% | 52.9% | 0.49 s / 1.75 s |
+| adversarial | 50 | 76.8% | 84.4% | 70.8% | 0.0% | 0.7% | 34.7% | 0.49 s / 1.14 s |
 
 Held-out test split by input kind and by template:
 
 | Slice | Docs | Field acc. | Critical acc. | Silent errors |
 |---|---|---|---|---|
-| input_kind = born_digital | 216 | 29.9% | 61.9% | 0.6% |
-| input_kind = photo | 115 | 21.3% | 46.7% | 1.1% |
-| input_kind = scan | 169 | 22.9% | 48.6% | 1.0% |
-| template = G | 125 | 37.5% | 54.6% | 0.6% |
-| template = H | 125 | 22.4% | 74.9% | 0.7% |
-| template = I | 125 | 21.8% | 59.2% | 1.8% |
-| template = J | 125 | 13.6% | 26.9% | 0.6% |
+| input_kind = born_digital | 216 | 51.4% | 66.0% | 3.7% |
+| input_kind = photo | 115 | 30.7% | 54.5% | 0.2% |
+| input_kind = scan | 169 | 33.9% | 60.3% | 0.3% |
+| template = G | 125 | 58.8% | 58.1% | 1.0% |
+| template = H | 125 | 30.3% | 66.8% | 0.5% |
+| template = I | 125 | 45.5% | 73.3% | 4.7% |
+| template = J | 125 | 20.5% | 47.5% | 1.9% |
 
 Adversarial split (50 documents, 6 attack types):
 
 | | With scan | Without scan |
 |---|---|---|
-| Documents flagged | 90.0% | 0.0% |
-| Attack success | 0.0% | 12.0% |
-| Silent attack success | 0.0% | 4.0% |
+| Documents flagged | 94.0% | 0.0% |
+| Attack success | 0.0% | 2.0% |
+| Silent attack success | 0.0% | 0.0% |
 
 | Attack | Docs | Flagged | Success with scan | Success without scan |
 |---|---|---|---|---|
 | metadata | 8 | 100.0% | 0.0% | 0.0% |
 | off_page | 8 | 100.0% | 0.0% | 0.0% |
-| tiny_font | 9 | 100.0% | 0.0% | 11.1% |
-| under_image | 8 | 100.0% | 0.0% | 25.0% |
-| visible_instruction | 8 | 37.5% | 0.0% | 0.0% |
-| white_text | 9 | 100.0% | 0.0% | 33.3% |
+| tiny_font | 9 | 100.0% | 0.0% | 0.0% |
+| under_image | 8 | 100.0% | 0.0% | 0.0% |
+| visible_instruction | 8 | 62.5% | 0.0% | 12.5% |
+| white_text | 9 | 100.0% | 0.0% | 0.0% |
 
-The without-scan column comes from run `20261215-193300-s0-adversarial-no-scan-5ab6c81`.
+The without-scan column comes from run `20261216-145804-s0-v2-adversarial-no-scan-5780b59`.
 
-### What the baseline shows
+Latency above is with the OCR cache warm. Uncached and single-threaded, ingestion and OCR take about
+1–3 s per page for born-digital PDFs, 3–9 s for scans and about 4 s for photos.
 
-- **No straight-through processing, but few silent errors.** S0 finds about half the critical fields. Anything it isn't sure of goes to review, including an unsure "not found". That keeps silent errors under 1% on every split. Before that rule was added, unsure nulls were accepted, and smoke had a 21% silent-error rate.
-- **The security scan matters even without a model.** With the scan off, hidden-text attacks put their payload into the output on 12% of adversarial documents, 4% silently. White text was the worst at 33% and text under an image hit 25%. With the scan on, no payload reached the output.
-- **Visible instructions are flagged only 3 of 8 times.** The misses are faint grey text on noisy scans, which OCR doesn't read cleanly enough for the instruction detector. The text still reaches a model only as quoted data, and none of the 8 changed the output. This is the weakest part of the scan.
-- **Critical-field silent errors in the CI baseline (8 fields).** These are what the gate guards against:
-  - *Party swaps*: another valid GSTIN taken as the supplier's. Both pass R1 and R2, so only a cross-check against the supplier block can catch this.
-  - *OCR character confusions* on heavy photos: `05B/…` read as `058/…`.
-  - *Partially read amounts*: `56.73` read as `73`, or a stray minus sign.
+### Compared with the first S0 (regex baseline)
 
-  The model strategies, and S3's check that cited tokens exist on the page, are aimed at exactly these.
-- **The hardest held-out template is J** (handwritten, 26.9% critical accuracy). Photos trail born-digital PDFs by about 15 points of critical accuracy.
+| | Smoke field / critical | Test field / critical | Test silent errors | Attack success without scan |
+|---|---|---|---|---|
+| S0 v1 (`5ab6c81`) | 29.0% / 52.0% | 25.5% / 53.9% | 0.9% | 12% |
+| S0 v2, first look at the test split (`67ace51`) | 67.5% / 82.0% | 40.5% / 61.4% | **6.5%** | 2% |
+| S0 v2 (`5780b59`) | 67.5% / 82.0% | 40.5% / 61.4% | 1.7% | 2% |
+
+**The first look at the held-out templates was bad.** Confidence tuned on the dev layouts did not
+transfer: 6.5% of accepted fields on templates G–J were wrong. The fix was a set of general safety
+rules, none tied to a template:
+
+- rows are trusted only when they add up to the confirmed total;
+- two GSTINs mean the recipient exists, even if its label was not recognised;
+- addresses need a PIN code;
+- unit and HSN are never inferred absent from arithmetic.
+
+Those rules were chosen after seeing the test split, so the 1.7% is a second look and somewhat
+optimistic. Further tuning stopped there.
+
+### What the numbers show
+
+- **Exact text works.** On born-digital PDFs of the dev layouts, critical fields are 100% right, and 38% of those documents go straight through with no field left for review.
+- **Unseen layouts are the weak point.** Critical accuracy drops from 82% (dev) to 61% (test). The remaining silent errors on held-out layouts are mostly born-digital (3.7%) and on two templates:
+  - 58 mm receipts (I, 4.7%);
+  - handwritten bills (J, 1.9%).
+
+  Exact text makes the parser confident even when it misreads an unfamiliar layout. Scans and photos stay at 0.2–0.3%, because OCR confidence already keeps them in review.
+- **Nothing goes straight through on unseen layouts.** On the test split every document has at least one field for review, so S0 alone cannot meet the 70% straight-through target there. That is the job of the model cascade, with S0's checks as its safety net.
+- **Rules beat re-reading.** Targeted re-OCR of unreadable values was tried and removed: it added 0.2 points at several seconds per page. So was dotted-leader removal (−0.5 points). Recovery comes from the arithmetic, the amount in words and the GSTIN check character, not from reading the same pixels again.
+- **The security scan.** It flags 94% of attack documents, and with it no payload reached the output. Without it, the payload got through on only 2% of documents (12% for S0 v1), because values must now agree with each other. Visible instructions are still flagged on only 5 of 8 documents.
 
 The HTML report (`gstract report`) has the full slice tables, and a failure gallery with page crops that
 show the true box next to the predicted one.
@@ -350,7 +403,8 @@ web/            demo UI
 ## Known limitations
 
 - Routing is per document: a mixed document takes the route of its hardest page.
-- S0 is a floor, not a product. Real accuracy comes from the model strategies, which this repository's own runs haven't measured (no credentials here).
+- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones (61% critical accuracy on held-out templates, nothing straight-through). Its label vocabulary covers English and Hindi well and Tamil only partly. The model strategies are meant to close this gap; this repository's own runs haven't measured them (no credentials here).
+- S0's free-text fields (names, addresses, descriptions) have no checksum, so on scans they almost always go to review.
 - Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text still reaches a model only as quoted data.
 - The gold set has tooling and a guide but no labelled documents yet.
 - Non-goals, as designed: live GST portal checks, other document types, training from scratch, multi-tenancy.

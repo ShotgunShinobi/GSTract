@@ -1,20 +1,14 @@
 {
-  "run_id": "20261215-193021-s0-baseline-5ab6c81",
-  "git_sha": "5ab6c8146ad546ab7243b244a2fce53d25e13f7c",
+  "run_id": "20261216-145456-s0-v2-5780b59",
+  "git_sha": "5780b59fd0a36201e4ae70beecf804ed2013f72f",
   "dataset": "smoke",
   "dataset_version": "smoke-v1",
   "policies": {
     "offline": {
-      "field_accuracy": 0.2897,
+      "field_accuracy": 0.6754,
       "silent_critical": [
-        "dev-A-0234:invoice_number",
-        "dev-A-0234:supplier.gstin",
-        "dev-A-0252:supplier.gstin",
-        "dev-A-0294:totals.grand_total",
-        "dev-B-0127:invoice_number",
-        "dev-C-0092:totals.cgst",
-        "dev-D-0171:totals.cgst",
-        "dev-F-0161:totals.taxable_value"
+        "dev-B-0127:supplier.gstin",
+        "dev-F-0161:supplier.gstin"
       ]
     }
   }
