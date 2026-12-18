@@ -165,7 +165,11 @@ class AnthropicClient(ModelClient):
     def __init__(self, spec: ModelSpec, client: Any = None):
         self.spec = spec
         if client is None:
-            import anthropic
+            try:
+                import anthropic
+            except ImportError as e:  # vendor SDKs are opt-in
+                raise ModelError("this policy calls the Anthropic API, which is not installed: "
+                                 "pip install 'gstract[vendors]', or use the offline-ml policy") from e
 
             kwargs: dict = {"timeout": spec.timeout_s, "max_retries": 3}
             if spec.api_key_env and os.environ.get(spec.api_key_env):

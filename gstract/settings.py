@@ -50,7 +50,7 @@ class Settings:
     page_quota_per_day: int = field(default_factory=lambda: _int("GSTRACT_PAGE_QUOTA_PER_DAY", 500))
     parse_timeout_s: int = field(default_factory=lambda: _int("GSTRACT_PARSE_TIMEOUT_S", 60))
     parse_memory_mb: int = field(default_factory=lambda: _int("GSTRACT_PARSE_MEMORY_MB", 2048))
-    default_policy: str = field(default_factory=lambda: os.environ.get("GSTRACT_DEFAULT_POLICY", "cascade"))
+    default_policy: str = field(default_factory=lambda: os.environ.get("GSTRACT_DEFAULT_POLICY", "offline-ml"))
 
     @property
     def web_dir(self) -> Path:

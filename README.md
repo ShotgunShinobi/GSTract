@@ -10,8 +10,11 @@ Each field in the output carries:
 - a status: `accepted`, `needs_review` or `rejected`;
 - the rule or reason that decided the status.
 
+By default it runs entirely on your own machine: no API keys, no vendor SDKs and no calls to outside
+services. Extraction uses OCR, layout rules and a small local model (the `offline-ml` policy).
+
 Values are checked with deterministic rules (GSTIN check character, arithmetic, tax rules), never by
-trusting the model. Documents are treated as untrusted input: hidden text and instruction-like content
+trusting a model. Documents are treated as untrusted input: hidden text and instruction-like content
 are removed before a model sees the page.
 
 ```
@@ -23,26 +26,24 @@ upload ─► ingest ─► security scan ─► router ─► strategy (S0–S5
                                        accepted ─► result + webhook   needs_review ─► review queue
 ```
 
-## What works without any API key
+## No vendor dependencies
 
-Everything except the model strategies:
+The default install and the default policy, `offline-ml`, use only open-source software that runs
+locally:
 
-- the synthetic generator and datasets;
-- ingestion, OCR and the security scan;
-- S0, the rule-based extractor (policy `offline`): OCR, layout parsing and GST arithmetic, no model;
-- S0M, S0 plus a small local layout model as a second reading (policy `offline-ml`, CPU, no network; needs the `ml` extra);
-- the rules, the eval harness, reports and the CI gate;
-- the API, workers, review queue and web UI.
+- Tesseract for OCR;
+- LightGBM for the 2.4 MB layout model that ships in the repository;
+- Postgres and Redis for the service.
 
-Model strategies are tested against a fake client. Running them for real needs credentials:
+That covers everything: the generator, ingestion, the security scan, extraction (S0 rules and S0M rules
+plus the layout model), the eval harness, the API, workers, review queue and web UI. No API keys are needed,
+and nothing is sent anywhere.
 
-| Needs | For |
-|---|---|
-| Anthropic API: `ant auth login`, or set `ANTHROPIC_API_KEY` | S1, S2, S3 and the `cascade` / `frontier` policies |
-| `REDUCTO_API_KEY` | S4 (Reducto extract with citations) |
-| An OpenAI-compatible VLM server (`GSTRACT_OPENAI_COMPAT_BASE_URL`), e.g. vLLM via `docker compose --profile gpu` | S5 |
-
-Keys are read only from the environment, and the sandboxed parser process never receives them.
+Hosted model APIs are **opt-in** and absent from the default install. The S1–S4 strategies and the
+`cascade` / `frontier` policies remain in the code for benchmarking, but they only work after a
+deliberate `pip install 'gstract[vendors]'` plus that vendor's key. Without them, asking for such a
+policy fails with a clear message, and no other part of the system is affected. See
+[Optional: hosted models](#optional-hosted-models).
 
 ## Quick start
 
@@ -68,13 +69,13 @@ make data
 Extract one document and print the result JSON:
 
 ```bash
-.venv/bin/gstract extract data/dev/docs/dev-A-0000.pdf --policy offline
+.venv/bin/gstract extract data/dev/docs/dev-A-0000.pdf
 ```
 
-Evaluate a policy on the smoke set and write an HTML report:
+Evaluate the keyless policies (`offline` and `offline-ml`) on the smoke set and write an HTML report:
 
 ```bash
-make eval POLICIES=offline
+make eval
 ```
 
 Start the API and web UI on http://localhost:8000:
@@ -83,15 +84,11 @@ Start the API and web UI on http://localhost:8000:
 GSTRACT_API_KEYS=demo:pick-a-long-random-key make serve
 ```
 
-With credentials, run the model cascade on the smoke set:
+Retrain the layout model after changing the generator or the features:
 
 ```bash
-ant auth login   # or set ANTHROPIC_API_KEY
-.venv/bin/gstract eval --datasets smoke --policies cascade,S1,S2,S3 --report
+.venv/bin/gstract train-layout --split dev
 ```
-
-`GSTRACT_MONTHLY_BUDGET_USD` (default 50) is a hard stop on model spend. Responses are cached by document
-hash, strategy, model, prompt version and request, so reruns are free.
 
 ## Strategies and routing
 
@@ -107,7 +104,9 @@ Every strategy implements `extract(bundle, schema) -> StrategyOutput` (`gstract/
 | S4 | Reducto `/extract` with citations | Reducto boxes |
 | S5 | Fine-tuned open-weight VLM served over an OpenAI-compatible API (stretch). Training data from `gstract export-finetune`. | pixel boxes |
 
-Policies live in `gstract/config/policies.yaml`. `cascade` goes cheapest first:
+Policies live in `gstract/config/policies.yaml`. The default is `offline-ml` (S0M on every document);
+`offline` is S0 alone. The vendor policies are opt-in ([below](#optional-hosted-models)). `cascade` goes
+cheapest first:
 
 - born-digital: S1 Haiku → S3 Haiku → S2 Sonnet
 - scans and photos: S3 Haiku → S2 Sonnet → S2 Opus
@@ -243,13 +242,8 @@ Measured here: **S0**, the rule-based extractor (policy `offline`, no model, $0 
 `20261216-145456-s0-v2-5780b59` at commit `5780b59`, 4 CPU cores. S0 was developed on the dev split
 (templates A–F); templates G–J in the test split were held out.
 
-The model policies (`cascade`, `frontier`, S1–S4) have **not been run**: this environment has no
-credentials. Their code paths are covered by tests against a fake client. To produce their numbers, run:
-
-```bash
-ant auth login   # or set ANTHROPIC_API_KEY
-.venv/bin/gstract eval --datasets smoke,test,adversarial --policies cascade,S1,S2,S3,frontier --report
-```
+The opt-in vendor policies (`cascade`, `frontier`, S1–S4) have not been run. Their code paths are
+covered by tests against a fake client.
 
 | Split | Docs | Field acc. | Critical acc. | Line F1 | STP | Silent errors | Fields to review | p50 / p95 per page |
 |---|---|---|---|---|---|---|---|---|
@@ -356,12 +350,28 @@ optimistic. Further tuning stopped there.
   - handwritten bills (J, 1.9%).
 
   Exact text makes the parser confident even when it misreads an unfamiliar layout. Scans and photos stay at 0.2–0.3%, because OCR confidence already keeps them in review.
-- **Nothing goes straight through on unseen layouts.** On the test split every document has at least one field for review, so S0 alone cannot meet the 70% straight-through target there. That is the job of the model cascade, with S0's checks as its safety net.
+- **Nothing goes straight through on unseen layouts.** On the test split every document has at least one field for review, so S0 alone cannot meet the 70% straight-through target there.
 - **Rules beat re-reading.** Targeted re-OCR of unreadable values was tried and removed: it added 0.2 points at several seconds per page. So was dotted-leader removal (−0.5 points). Recovery comes from the arithmetic, the amount in words and the GSTIN check character, not from reading the same pixels again.
 - **The security scan.** It flags 94% of attack documents, and with it no payload reached the output. Without it, the payload got through on only 2% of documents (12% for S0 v1), because values must now agree with each other. Visible instructions are still flagged on only 5 of 8 documents.
 
 The HTML report (`gstract report`) has the full slice tables, and a failure gallery with page crops that
 show the true box next to the predicted one.
+
+## Optional: hosted models
+
+Not part of the default install, the default policy, CI or the Docker image. Only for comparing against
+hosted models:
+
+```bash
+uv pip install -p .venv -e '.[vendors]'
+export ANTHROPIC_API_KEY=...   # S1-S3, cascade, frontier
+export REDUCTO_API_KEY=...     # S4
+.venv/bin/gstract eval --datasets smoke,test --policies offline-ml,cascade --report
+```
+
+`GSTRACT_MONTHLY_BUDGET_USD` (default 50) is a hard stop on vendor spend. Responses are cached by document
+hash, strategy, model, prompt version and request, so reruns are free. S5 is different: it runs an
+open-weight vision model on your own GPU (`docker compose --profile gpu`), with no vendor involved.
 
 ## API
 
@@ -393,7 +403,7 @@ Webhooks:
 Retention: `gstract purge --days N` deletes old uploads and previews.
 
 ```bash
-curl -H "Authorization: Bearer $KEY" -F file=@invoice.pdf -F policy=cascade http://localhost:8000/v1/documents
+curl -H "Authorization: Bearer $KEY" -F file=@invoice.pdf -F policy=offline-ml http://localhost:8000/v1/documents
 ```
 
 ## Deploy
@@ -425,7 +435,7 @@ and status, never document text or extracted values.
 1. **Test**: ruff and pytest.
 2. **Eval gate**:
    - rebuilds the smoke documents from the frozen manifest;
-   - runs the smoke eval: S0 always, plus `cascade` when the repository has an `ANTHROPIC_API_KEY` secret;
+   - runs the smoke eval for `offline` and `offline-ml`. CI needs no secrets and calls no outside service;
    - fails if field accuracy drops by more than 2 points against `datasets/baselines/smoke.json`, or a critical field gets a silent error the baseline didn't have.
 
 To update the baseline after a deliberate change, run `make baseline` and commit the file.
@@ -465,7 +475,7 @@ web/            demo UI
 ## Known limitations
 
 - Routing is per document: a mixed document takes the route of its hardest page.
-- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The LLM strategies are meant to close this gap; this repository's own runs haven't measured them (no credentials here).
+- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The main ways to close the gap without vendors are more layout families in the generator, a labelled real-invoice gold set to train and test on, and a self-hosted open-weight model (S5).
 - The layout model learns from five synthetic layout families. On held-out templates it adds 3–7 points of critical accuracy on layouts like those (retail bills +6.5, receipts +4.7, handwritten bills +3.4) and about one point on the Tamil B2B layout. Real invoices (the gold set) would be the real test.
 - S0's free-text fields (names, addresses, descriptions) have no checksum, so on scans they almost always go to review.
 - Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text still reaches a model only as quoted data.

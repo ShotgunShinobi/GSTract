@@ -24,7 +24,7 @@ jobs:
       - name: Install
         run: |
           uv venv --python 3.12 .venv
-          uv pip install -p .venv -e '.[generator,dev,ml]'
+          uv pip install -p .venv -e '.[generator,dev]'
           .venv/bin/python -m playwright install --with-deps chromium
       - name: Lint
         run: .venv/bin/ruff check gstract tests
@@ -34,12 +34,9 @@ jobs:
   eval-gate:
     # Runs the 50-document smoke set on every change. Fails if field accuracy drops by more than
     # 2 points, or a critical field gets a new silent error, compared with datasets/baselines/smoke.json.
-    # Model policies run only when the repository has an ANTHROPIC_API_KEY secret; forks run S0 only.
+    # Only the keyless policies run: CI needs no secrets and calls no outside service.
     needs: test
     runs-on: ubuntu-24.04
-    env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      GSTRACT_MONTHLY_BUDGET_USD: "5"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -48,7 +45,7 @@ jobs:
       - name: Install
         run: |
           uv venv --python 3.12 .venv
-          uv pip install -p .venv -e '.[generator,ml]'
+          uv pip install -p .venv -e '.[generator]'
           .venv/bin/python -m playwright install --with-deps chromium
       - name: Restore OCR and model-response caches
         uses: actions/cache@v4
@@ -60,9 +57,7 @@ jobs:
         run: .venv/bin/gstract materialize smoke --workers 4
       - name: Smoke eval
         run: |
-          POLICIES=offline,offline-ml
-          if [ -n "$ANTHROPIC_API_KEY" ]; then POLICIES=offline,offline-ml,cascade; fi
-          .venv/bin/gstract eval --datasets smoke --policies "$POLICIES" --workers 4 --name ci --report
+          .venv/bin/gstract eval --datasets smoke --policies offline,offline-ml --workers 4 --name ci --report
       - name: Gate
         run: .venv/bin/gstract gate --run latest
       - name: Upload report
