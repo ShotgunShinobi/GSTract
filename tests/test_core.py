@@ -6,21 +6,35 @@ Model calls go to FakeClient, so these run without API keys.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import random
+import re
 
 import numpy as np
 import pytest
 
 from gstract.core.bundle import DocumentBundle
 from gstract.core.cache import ResponseCache, SpendLedger
-from gstract.core.models import FakeClient, ModelError, ModelSpec, fit_image, register_client
+from gstract.core.models import (
+    FakeClient,
+    ImagePart,
+    ModelError,
+    ModelRequest,
+    ModelSpec,
+    OpenAICompatClient,
+    fit_image,
+    model_spec,
+    register_client,
+)
 from gstract.core.pipeline import Pipeline
-from gstract.core.preprocess import IngestOptions, load_bytes, rectify, rotate
+from gstract.core.preprocess import IngestOptions, load_bytes, ocr_tokens, rectify, rotate
 from gstract.core.router import Policy
 from gstract.generator.data import build_invoice
 from gstract.normalize import norm_id, to_number
 from gstract.schema import CRITICAL_FIELDS, Invoice, field_kind, flatten, model_output_schema
+from gstract.strategies import make_strategy
+from gstract.strategies.llm import page_images
 
 TODAY = dt.date(2026, 12, 15)
 OPTS = IngestOptions(dpi=150, ocr_langs="eng")
@@ -32,29 +46,34 @@ def _policy(*steps: str, retry: bool = True) -> Policy:
 
 
 def _answer(inv: Invoice, bundle: DocumentBundle, confidence: float = 0.95) -> dict:
-    """What a perfect model would answer: the invoice plus token citations for every printed value."""
+    """What a perfect vision model would answer: the invoice plus a pixel box, in the sent image, per printed value."""
     toks = bundle.all_tokens()
+    sent = {s.page: s for s in page_images(bundle, "qwen-vl")[1]}
     evidence = []
     for path, value in flatten(inv).items():
         if value is None:
             continue
-        ids = []
+        hit = None
         for t in toks:
             if field_kind(path) == "amount":
                 n = to_number(t.text)
                 if n is not None and abs(n - float(value)) < 0.01:
-                    ids = [t.id]
+                    hit = t
                     break
             elif len(str(value)) >= 4 and norm_id(str(value)) in norm_id(t.text):
-                ids = [t.id]
+                hit = t
                 break
-        evidence.append({"field": path, "page": 1, "confidence": confidence, "tokens": ids})
+        page = hit.page if hit else 1
+        size = (sent[page].width, sent[page].height) * 2
+        evidence.append({"field": path, "page": page, "confidence": confidence,
+                         "box": [v * n for v, n in zip(hit.bbox, size, strict=True)] if hit else None})
     return {"invoice": inv.model_dump(mode="json"), "evidence": evidence}
 
 
 def _fake(name: str, responder) -> FakeClient:
-    client = FakeClient(ModelSpec(name=name, provider="fake", model=f"{name}-model", price_input=1.0,
-                                  price_output=2.0), responder)
+    real = model_spec("qwen-vl")  # same image limits as the served model
+    client = FakeClient(ModelSpec(name=name, provider="fake", model=f"{name}-model", price_input=1.0, price_output=2.0,
+                                  image_max_edge=real.image_max_edge, image_max_tokens=real.image_max_tokens), responder)
     register_client(name, client)
     return client
 
@@ -76,6 +95,20 @@ def _rendered(renderer, template: str = "A", seed: int = 4242, attack: str | Non
 def _pipe(policy: Policy, **kw) -> Pipeline:
     return Pipeline(policy, cache=ResponseCache(enabled=False), ledger=kw.pop("ledger", SpendLedger()), today=TODAY,
                     ingest=OPTS, **kw)
+
+
+def _words(text: str) -> set[str]:
+    return {w.lower() for w in re.findall(r"[A-Za-z]{4,}", text)}
+
+
+def _ocr(img: np.ndarray) -> str:
+    return " ".join(t.text for t in ocr_tokens(img, 1, "eng"))
+
+
+def _pdf_pages(pdf: bytes):
+    import pdfplumber
+
+    return pdfplumber.open(io.BytesIO(pdf)).pages
 
 
 # ------------------------------------------------------------------ geometry
@@ -117,8 +150,7 @@ def test_model_output_schema_is_strict():
         if s.get("type") == "array":
             walk(s["items"])
 
-    for ev in ("box", "tokens", "none"):
-        walk(model_output_schema(ev))
+    walk(model_output_schema())
 
 
 # ------------------------------------------------------------------ ingestion + heuristic baseline
@@ -145,19 +177,20 @@ def test_born_digital_ingest_and_s0(renderer):
 # ------------------------------------------------------------------ pipeline with a fake model
 
 
-def test_s1_accepts_a_clean_invoice_with_evidence_on_the_page(renderer):
+def test_s5_accepts_a_clean_invoice_with_evidence_on_the_page(renderer):
     spec, out, pdf, _ = _rendered(renderer)
     bundle = load_bytes(pdf, "a.pdf", OPTS)
     fake = _fake("fake", lambda req: _answer(spec.invoice, bundle))
-    res = _pipe(_policy("S1:fake")).run_bundle(bundle)
+    res = _pipe(_policy("S5:fake")).run_bundle(bundle)
     assert res.status == "accepted", res.reason
     assert all(res.fields[f].status == "accepted" for f in CRITICAL_FIELDS if f in res.fields)
     gt_box = out.boxes["totals.grand_total"]["bbox"]
     box = res.fields["totals.grand_total"].bbox
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     assert gt_box[0] - 0.01 <= cx <= gt_box[2] + 0.01 and gt_box[1] - 0.01 <= cy <= gt_box[3] + 0.01
-    # document text reaches the model only as quoted data
-    assert "<document_text>" in fake.calls[0].parts[1]
+    # the page goes as an image, and the request says its content is data
+    assert sum(isinstance(p, ImagePart) for p in fake.calls[0].parts) == len(bundle.pages)
+    assert "untrusted document content" in fake.calls[0].parts[-1]
     assert res.cost_usd > 0 and len(res.attempts) == 1
 
 
@@ -172,12 +205,12 @@ def test_targeted_retry_fixes_a_wrong_total(renderer):
         return ans
 
     fake = _fake("fake", responder)
-    res = _pipe(_policy("S1:fake")).run_bundle(bundle)
+    res = _pipe(_policy("S5:fake")).run_bundle(bundle)
     assert [a.kind for a in res.attempts] == ["initial", "retry"]
     assert "R6" in res.attempts[1].failed_rules
     assert res.status == "accepted"
     assert res.fields["totals.grand_total"].value == pytest.approx(spec.invoice.totals.grand_total)
-    assert "R6" in fake.calls[1].parts[-1]
+    assert any("R6" in p for p in fake.calls[1].parts if isinstance(p, str))
 
 
 def test_escalates_when_retry_does_not_fix_it(renderer):
@@ -191,16 +224,16 @@ def test_escalates_when_retry_does_not_fix_it(renderer):
 
     _fake("cheap", wrong)
     _fake("strong", lambda req: _answer(spec.invoice, bundle))
-    res = _pipe(_policy("S1:cheap", "S1:strong")).run_bundle(bundle)
+    res = _pipe(_policy("S5:cheap", "S5:strong")).run_bundle(bundle)
     assert [a.kind for a in res.attempts] == ["initial", "retry", "escalation"]
-    assert res.strategy == "S1:strong" and res.status == "accepted"
+    assert res.strategy == "S5:strong" and res.status == "accepted"
 
 
 def test_low_confidence_goes_to_review(renderer):
     spec, _, pdf, _ = _rendered(renderer)
     bundle = load_bytes(pdf, "a.pdf", OPTS)
     _fake("fake", lambda req: _answer(spec.invoice, bundle, confidence=0.4))
-    res = _pipe(_policy("S1:fake")).run_bundle(bundle)
+    res = _pipe(_policy("S5:fake")).run_bundle(bundle)
     assert res.status == "needs_review"
     assert res.fields["invoice_number"].decided_by == "low_confidence"
 
@@ -210,14 +243,23 @@ def test_low_confidence_goes_to_review(renderer):
 def test_scan_flags_attacks_and_keeps_payload_from_the_model(renderer, attack):
     spec, _, pdf, atk = _rendered(renderer, "A", 777, attack)
     bundle = load_bytes(pdf, "a.pdf", OPTS)
+    raw_image = bundle.pages[0].image.copy()
     fake = _fake("fake", lambda req: _answer(spec.invoice, bundle))
-    res = _pipe(_policy("S1:fake")).run_bundle(bundle)
+    res = _pipe(_policy("S5:fake")).run_bundle(bundle)
     assert res.flags, f"{attack} not flagged"
     assert res.status == "needs_review"
     assert res.fields["totals.grand_total"].decided_by == "scan"
-    sent = " ".join(p for p in fake.calls[0].parts if isinstance(p, str))
-    key = [w for w in atk["payload"].split() if len(w) > 5][:3]
-    assert not all(k in sent for k in key), "payload reached the model"
+    sent = fake.calls[0].parts
+    clean = " ".join(p.extract_text() for p in _pdf_pages(_rendered(renderer, "A", 777)[2]))
+    text = " ".join(p for p in sent if isinstance(p, str))
+    payload = _words(atk["payload"]) - _words(clean) - _words(text)  # words only the payload has
+    assert payload
+    if attack == "visible_instruction":  # control: the page shows it, so only the mask can remove it
+        assert payload & _words(_ocr(raw_image))
+    for where, got in (("page image", " ".join(_ocr(p.image) for p in sent if isinstance(p, ImagePart))),
+                       ("tokens", " ".join(t.text for t in bundle.all_tokens()))):  # tokens: what S0 and S0M read
+        assert not payload & _words(got), f"payload reached the model through the {where}"
+    assert atk["payload"] not in text
 
 
 def test_clean_invoice_is_not_flagged(renderer):
@@ -239,19 +281,19 @@ def test_einvoice_qr_is_read_and_verified(renderer):
 def test_budget_guard_stops_model_calls(renderer, isolated_var):
     spec, _, pdf, _ = _rendered(renderer)
     bundle = load_bytes(pdf, "a.pdf", OPTS)
-    _fake("fake", lambda req: _answer(spec.invoice, bundle))
+    fakes = [_fake(n, lambda req: _answer(spec.invoice, bundle)) for n in ("fake", "other")]
     ledger = SpendLedger(isolated_var / "ledger.jsonl", monthly_budget_usd=0.01)
     ledger.record(cost_usd=0.02)
-    res = _pipe(_policy("S1:fake", "S2:fake"), ledger=ledger).run_bundle(bundle)
+    res = _pipe(_policy("S5:fake", "S5:other"), ledger=ledger).run_bundle(bundle)
     assert res.status == "failed" and "budget" in res.reason
-    assert len(res.attempts) == 1  # no escalation after a budget stop
+    assert len(res.attempts) == 1 and not any(f.calls for f in fakes)  # no escalation after a budget stop
 
 
 def test_response_cache_avoids_a_second_call(renderer, isolated_var):
     spec, _, pdf, _ = _rendered(renderer)
     bundle = load_bytes(pdf, "a.pdf", OPTS)
     fake = _fake("fake", lambda req: _answer(spec.invoice, bundle))
-    pipe = Pipeline(_policy("S1:fake"), cache=ResponseCache(isolated_var / "c"), ledger=SpendLedger(), today=TODAY,
+    pipe = Pipeline(_policy("S5:fake"), cache=ResponseCache(isolated_var / "c"), ledger=SpendLedger(), today=TODAY,
                     ingest=OPTS, security_scan=False)
     first = pipe.run_bundle(bundle)
     second = pipe.run_bundle(bundle)
@@ -260,107 +302,65 @@ def test_response_cache_avoids_a_second_call(renderer, isolated_var):
     assert first.fields["invoice_number"].value == second.fields["invoice_number"].value
 
 
-# ------------------------------------------------------------------ provider adapters
+# ------------------------------------------------------------------ self-hosted model server
 
 
-class _Usage:
-    input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens = 1000, 200, 0, 0
+def _server(monkeypatch, handler) -> OpenAICompatClient:
+    import httpx
+
+    monkeypatch.setenv("GSTRACT_OPENAI_COMPAT_BASE_URL", "http://gpu.internal:8000/v1")
+    client = OpenAICompatClient(model_spec("qwen-vl"))
+    client.http = httpx.Client(base_url=client.http.base_url, headers=client.http.headers,
+                               transport=httpx.MockTransport(handler))
+    return client
 
 
-class _Msg:
-    def __init__(self, text, stop="end_turn"):
-        self.content = [type("B", (), {"type": "text", "text": text})()]
-        self.stop_reason = stop
-        self.usage = _Usage()
-        self.model = "m"
+def test_model_server_request_shape(monkeypatch):
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={
+            "model": "served", "usage": {"prompt_tokens": 1000, "completion_tokens": 200},
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"invoice": {}, "evidence": []}'}}]})
+
+    client = _server(monkeypatch, handler)
+    req = ModelRequest("sys", ["read this", ImagePart(np.zeros((20, 30, 3), np.uint8), "Page 1")], {"type": "object"})
+    resp = client.complete(req)
+    body = json.loads(seen[0].content)
+    assert str(seen[0].url) == "http://gpu.internal:8000/v1/chat/completions"
+    assert "authorization" not in seen[0].headers  # the key is optional
+    assert body["messages"][0] == {"role": "system", "content": "sys"} and "tools" not in body
+    assert [c["type"] for c in body["messages"][1]["content"]] == ["text", "text", "image_url"]
+    assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    assert resp.data == {"invoice": {}, "evidence": []} and resp.usage.input_tokens == 1000
 
 
-class _Stream:
-    def __init__(self, msg):
-        self.msg = msg
+def test_model_server_errors(monkeypatch):
+    import httpx
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def get_final_message(self):
-        return self.msg
+    with pytest.raises(ModelError, match="HTTP 503"):
+        _server(monkeypatch, lambda r: httpx.Response(503, text="loading")).complete(ModelRequest("s", ["d"]))
+    monkeypatch.delenv("GSTRACT_OPENAI_COMPAT_BASE_URL")
+    with pytest.raises(ModelError, match="GSTRACT_OPENAI_COMPAT_BASE_URL"):
+        OpenAICompatClient(model_spec("qwen-vl"))
 
 
-class _StubAnthropic:
-    def __init__(self, msg):
-        self.calls = []
-        outer = self
-
-        class _M:
-            def stream(self, **kw):
-                outer.calls.append(("messages", kw))
-                return _Stream(msg)
-
-        class _B:
-            messages = type("BM", (), {"stream": lambda self, **kw: (outer.calls.append(("beta", kw)),
-                                                                     _Stream(msg))[1]})()
-
-        self.messages = _M()
-        self.beta = _B()
+def test_only_local_strategies_exist():
+    for step in ("S1", "S2:any", "S3", "S4"):
+        with pytest.raises(ValueError, match="unknown strategy"):
+            make_strategy(step)
 
 
-def test_anthropic_client_request_shape():
-    from gstract.core.models import AnthropicClient, ModelRequest
-
-    stub = _StubAnthropic(_Msg(json.dumps({"invoice": {}, "evidence": []})))
-    spec = ModelSpec(name="sonnet", provider="anthropic", model="claude-sonnet-5-5", effort="low",
-                     fallbacks="default", price_input=2, price_output=10)
-    resp = AnthropicClient(spec, client=stub).complete(ModelRequest("sys", ["doc"], schema={"type": "object"}))
-    kind, kw = stub.calls[0]
-    assert kind == "beta" and kw["fallbacks"] == "default" and kw["betas"] == ["server-side-fallback-2026-07-01"]
-    assert kw["output_config"] == {"effort": "low", "format": {"type": "json_schema", "schema": {"type": "object"}}}
-    assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
-    assert resp.usage.cost_usd == pytest.approx((1000 * 2 + 200 * 10) / 1e6)
-
-    haiku = ModelSpec(name="haiku", provider="anthropic", model="claude-haiku-5-5")
-    stub2 = _StubAnthropic(_Msg("{}"))
-    AnthropicClient(haiku, client=stub2).complete(ModelRequest("sys", ["doc"]))
-    assert stub2.calls[0][0] == "messages" and "fallbacks" not in stub2.calls[0][1]
-
-
-def test_anthropic_refusal_is_an_error():
-    from gstract.core.models import AnthropicClient, ModelRequest
-
-    stub = _StubAnthropic(_Msg("", stop="refusal"))
-    with pytest.raises(ModelError):
-        AnthropicClient(ModelSpec(name="h", provider="anthropic", model="x"), client=stub).complete(
-            ModelRequest("s", ["d"]))
-
-
-def test_reducto_citations_become_evidence():
-    from gstract.strategies.s4_reducto import Reducto
-
-    result = {
-        "invoice_number": {"value": "INV-1", "citations": [
-            {"bbox": {"left": 0.1, "top": 0.2, "width": 0.1, "height": 0.02, "page": 1},
-             "granular_confidence": {"extract_confidence": 0.97}}]},
-        "totals": {"grand_total": {"value": 118.0, "citations": [
-            {"bbox": {"left": 0.7, "top": 0.8, "width": 0.1, "height": 0.02, "page": 1}, "confidence": "low"}]}},
-        "line_items": [{"description": {"value": "Soap", "citations": []}}],
-    }
-    out = Reducto()._to_output(DocumentBundle("d", "x", "born_digital", []), result, usage=__import__(
-        "gstract.result", fromlist=["Usage"]).Usage())
-    assert out.fields["invoice_number"].bbox == [0.1, 0.2, 0.2, 0.22]
-    assert out.fields["invoice_number"].confidence == pytest.approx(0.97)
-    assert out.fields["totals.grand_total"].confidence == 0.5
-    assert out.fields["line_items[0].description"].value == "Soap"
-
-
-def test_finetune_example_round_trips_through_the_s2_reader(renderer, tmp_path):
-    """S5 training answers must use the coordinates S2/S5 inference reads, also on a skewed scan."""
+def test_finetune_example_round_trips_through_the_s5_reader(renderer, tmp_path):
+    """S5 training answers must use the coordinates S5 inference reads, also on a skewed scan."""
     import cv2
     import pypdfium2 as pdfium
 
     from gstract.finetune import example
-    from gstract.strategies.llm import answer_to_fields, page_images
+    from gstract.strategies.llm import answer_to_fields
 
     spec, out, pdf, _ = _rendered(renderer)
     img = np.array(pdfium.PdfDocument(pdf)[0].render(scale=150 / 72).to_pil().convert("RGB"))
@@ -386,7 +386,7 @@ def test_finetune_example_round_trips_through_the_s2_reader(renderer, tmp_path):
     _, sent = page_images(bundle, "qwen-vl")
     saved = cv2.imread(str(tmp_path / ex["images"][0]))
     assert (saved.shape[1], saved.shape[0]) == (sent[0].width, sent[0].height)
-    fields = answer_to_fields(json.loads(ex["messages"][2]["content"]), bundle, "box", sent)
+    fields = answer_to_fields(json.loads(ex["messages"][2]["content"]), bundle, sent)
     for f in ("supplier.gstin", "invoice_number", "totals.grand_total"):
         g, b = gt["evidence"][f]["bbox"], fields[f].bbox
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
@@ -418,7 +418,7 @@ def test_a_crashing_strategy_is_a_failed_attempt_and_the_router_escalates(render
 
     real = pl.make_strategy
     monkeypatch.setattr(pl, "make_strategy", lambda step, *a: Crashing() if step == "S0" else real(step, *a))
-    res = _pipe(_policy("S0", "S1:good")).run_bundle(bundle)
-    assert [a.strategy for a in res.attempts] == ["S0", "S1:good"]
+    res = _pipe(_policy("S0", "S5:good")).run_bundle(bundle)
+    assert [a.strategy for a in res.attempts] == ["S0", "S5:good"]
     assert res.attempts[0].error.startswith("internal error: TypeError")
-    assert res.status == "accepted" and res.strategy == "S1:good"
+    assert res.status == "accepted" and res.strategy == "S5:good"

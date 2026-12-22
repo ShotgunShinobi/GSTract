@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -101,19 +100,6 @@ class DocumentBundle:
                 t.id = i
                 i += 1
 
-    def token_by_id(self) -> dict[int, Token]:
-        return {t.id: t for t in self.all_tokens()}
-
-    def layout_text(self, page: int | None = None, with_ids: bool = False) -> str:
-        parts = []
-        for p in self.pages:
-            if page is not None and p.index != page:
-                continue
-            if len(self.pages) > 1:
-                parts.append(f"--- page {p.index} ---")
-            parts.append(layout_lines_text(p.tokens(), with_ids=with_ids))
-        return "\n".join(parts)
-
 
 def group_lines(tokens: list[Token], tol: float = 0.45) -> list[list[Token]]:
     """Group tokens into visual lines, sorted left to right.
@@ -144,26 +130,6 @@ def group_lines(tokens: list[Token], tol: float = 0.45) -> list[list[Token]]:
         line.sort(key=lambda t: t.bbox[0])
     lines.sort(key=lambda ln: min(t.bbox[1] for t in ln))
     return lines
-
-
-def layout_lines_text(tokens: list[Token], width_chars: int = 140, with_ids: bool = False) -> str:
-    """Plain-text rendering that keeps columns roughly aligned, like `pdftotext -layout`."""
-    out = []
-    for line in group_lines(tokens):
-        s = ""
-        for t in line:
-            col = int(t.bbox[0] * width_chars)
-            text = f"{t.text}" if not with_ids else f"{t.text}[{t.id}]"
-            if len(s) < col:
-                s += " " * (col - len(s))
-            elif s:
-                s += " "
-            s += text
-        out.append(s.rstrip())
-    return "\n".join(out)
-
-
-_WS = re.compile(r"\s+")
 
 
 def union_box(tokens: list[Token]) -> tuple[float, float, float, float] | None:

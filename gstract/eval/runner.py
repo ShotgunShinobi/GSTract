@@ -129,7 +129,7 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
                 m = st.partition(":")[2]
                 if m in specs:
                     sp = specs[m]
-                    models_used[m] = {"provider": sp.provider, "model": sp.model, "effort": sp.effort,
+                    models_used[m] = {"provider": sp.provider, "model": sp.model,
                                       "price_per_mtok": [sp.price_input, sp.price_output]}
     prompts = sorted({a for j in per_job for a in j.get("prompt_versions", [])})
     prompt_dir = Path(__file__).resolve().parent.parent / "prompts"

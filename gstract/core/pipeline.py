@@ -133,7 +133,7 @@ class Pipeline:
             cand = Candidate(out, run_rules(out.invoice(), ctx), step)
             retryable = [o for o in cand.failed if RULES_BY_ID.get(o.rule)
                          and RULES_BY_ID[o.rule].on_failure in ("retry_then_review", "retry_then_escalate")]
-            if retryable and self.policy.retry and step.split(":")[0].upper() != "S0":
+            if retryable and self.policy.retry and step.split(":")[0].upper() not in ("S0", "S0M"):
                 retry_fields = sorted({f for o in retryable for f in o.fields})
                 hint = RetryHint(failed=retryable, previous=out, fields=retry_fields,
                                  crops=any(RULES_BY_ID[o.rule].crop_retry for o in retryable))

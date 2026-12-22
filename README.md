@@ -2,7 +2,7 @@
 
 GSTract turns messy Indian GST invoices into validated JSON. It handles clean PDFs, skewed scans, phone
 photos, stamped or handwritten bills, and invoices that mix English with Hindi or Tamil. It also
-publishes a benchmark comparing extraction strategies on accuracy, cost per page and latency.
+publishes a benchmark comparing its extraction strategies on accuracy, cost per page and latency.
 
 Each field in the output carries:
 
@@ -10,7 +10,7 @@ Each field in the output carries:
 - a status: `accepted`, `needs_review` or `rejected`;
 - the rule or reason that decided the status.
 
-By default it runs entirely on your own machine: no API keys, no vendor SDKs and no calls to outside
+It runs entirely on your own hardware: no model API keys, no vendor SDKs and no calls to outside
 services. Extraction uses OCR, layout rules and a small local model (the `offline-ml` policy).
 
 Values are checked with deterministic rules (GSTIN check character, arithmetic, tax rules), never by
@@ -18,7 +18,7 @@ trusting a model. Documents are treated as untrusted input: hidden text and inst
 are removed before a model sees the page.
 
 ```
-upload ─► ingest ─► security scan ─► router ─► strategy (S0–S5) ─► rules R1–R10 ─► targeted retry
+upload ─► ingest ─► security scan ─► router ─► strategy         ─► rules R1–R10 ─► targeted retry
           (sandboxed:   (hidden text,   (cheapest      │                                │
            PDF text,     injections,     first)         └──── escalate on failure ◄─────┘
            OCR, rectify,  QR verify)                                     │
@@ -28,22 +28,20 @@ upload ─► ingest ─► security scan ─► router ─► strategy (S0–S5
 
 ## No vendor dependencies
 
-The default install and the default policy, `offline-ml`, use only open-source software that runs
-locally:
+There is no code for any hosted model or extraction API. The default policy, `offline-ml`, uses only
+open-source software that runs locally:
 
 - Tesseract for OCR;
 - LightGBM for the 2.4 MB layout model that ships in the repository;
 - Postgres and Redis for the service.
 
 That covers everything: the generator, ingestion, the security scan, extraction (S0 rules and S0M rules
-plus the layout model), the eval harness, the API, workers, review queue and web UI. No API keys are needed,
-and nothing is sent anywhere.
+plus the layout model), the eval harness, the API, workers, review queue and web UI. The only outbound calls
+are ones you configure: webhooks and a tracing collector.
 
-Hosted model APIs are **opt-in** and absent from the default install. The S1–S4 strategies and the
-`cascade` / `frontier` policies remain in the code for benchmarking, but they only work after a
-deliberate `pip install 'gstract[vendors]'` plus that vendor's key. Without them, asking for such a
-policy fails with a clear message, and no other part of the system is affected. See
-[Optional: hosted models](#optional-hosted-models).
+One optional strategy, S5, uses an open-weight vision model that you serve yourself on a GPU
+([how to run it](#s5-the-self-hosted-vision-model)). Pages go only to the server you point it at. Nothing
+else depends on it.
 
 ## Quick start
 
@@ -72,7 +70,7 @@ Extract one document and print the result JSON:
 .venv/bin/gstract extract data/dev/docs/dev-A-0000.pdf
 ```
 
-Evaluate the keyless policies (`offline` and `offline-ml`) on the smoke set and write an HTML report:
+Evaluate the `offline` and `offline-ml` policies on the smoke set and write an HTML report:
 
 ```bash
 make eval
@@ -98,23 +96,15 @@ Every strategy implements `extract(bundle, schema) -> StrategyOutput` (`gstract/
 |---|---|---|
 | S0 | Rule-based: layout parsing, arithmetic and GST rules over PDF text or OCR. No model, no network ([how it works](#s0-the-rule-based-extractor)). | token boxes |
 | S0M | S0 plus a local LightGBM layout model as an independent second reading ([how it works](#s0m-the-local-layout-model)). No network. | token boxes |
-| S1 | Layout text with token ids → LLM. Born-digital PDFs. | cited token ids |
-| S2 | Page images → vision model | pixel boxes |
-| S3 | Hybrid: OCR tokens with ids + page images. Citations are checked against the tokens. | cited token ids |
-| S4 | Reducto `/extract` with citations | Reducto boxes |
-| S5 | Fine-tuned open-weight VLM served over an OpenAI-compatible API (stretch). Training data from `gstract export-finetune`. | pixel boxes |
+| S5 | Optional: page images to an open-weight vision model on your own GPU server ([how to run it](#s5-the-self-hosted-vision-model)). | pixel boxes |
 
 Policies live in `gstract/config/policies.yaml`. The default is `offline-ml` (S0M on every document);
-`offline` is S0 alone. The vendor policies are opt-in ([below](#optional-hosted-models)). `cascade` goes
-cheapest first:
+`offline` is S0 alone, and `S5` sends every document to the self-hosted vision model.
 
-- born-digital: S1 Haiku → S3 Haiku → S2 Sonnet
-- scans and photos: S3 Haiku → S2 Sonnet → S2 Opus
-- very low-quality pages skip straight to S2 Sonnet
-
-When a retryable rule fails, the same strategy gets one targeted retry, with the failing rule and an
-upscaled crop. If the result still fails, or a critical field is below the confidence threshold, the
-router escalates. The best candidate wins. Sonnet and Opus calls use server-side refusal fallbacks.
+A policy can also list several strategies per input kind, cheapest first, such as `[S0M, S5:qwen-vl]`.
+When a retryable rule fails, S5 gets one targeted retry, with the failing rule and an upscaled crop (S0 and
+S0M would only repeat themselves). If the result still fails, or a critical field is below the confidence
+threshold, the router escalates to the next strategy. The best candidate wins.
 
 ## S0: the rule-based extractor
 
@@ -242,8 +232,8 @@ Measured here: **S0**, the rule-based extractor (policy `offline`, no model, $0 
 `20261216-145456-s0-v2-5780b59` at commit `5780b59`, 4 CPU cores. S0 was developed on the dev split
 (templates A–F); templates G–J in the test split were held out.
 
-The opt-in vendor policies (`cascade`, `frontier`, S1–S4) have not been run. Their code paths are
-covered by tests against a fake client.
+S5 has not been run: it needs a GPU. Its code path is covered by tests against a fake model and a fake
+server.
 
 | Split | Docs | Field acc. | Critical acc. | Line F1 | STP | Silent errors | Fields to review | p50 / p95 per page |
 |---|---|---|---|---|---|---|---|---|
@@ -357,21 +347,26 @@ optimistic. Further tuning stopped there.
 The HTML report (`gstract report`) has the full slice tables, and a failure gallery with page crops that
 show the true box next to the predicted one.
 
-## Optional: hosted models
+## S5: the self-hosted vision model
 
-Not part of the default install, the default policy, CI or the Docker image. Only for comparing against
-hosted models:
+Optional, and not used by the default policy or CI. It needs a GPU. This adds a vLLM server to the stack,
+which downloads the open weights (Qwen2.5-VL-7B-Instruct) from Hugging Face the first time:
 
 ```bash
-uv pip install -p .venv -e '.[vendors]'
-export ANTHROPIC_API_KEY=...   # S1-S3, cascade, frontier
-export REDUCTO_API_KEY=...     # S4
-.venv/bin/gstract eval --datasets smoke,test --policies offline-ml,cascade --report
+docker compose --profile gpu up -d
 ```
 
-`GSTRACT_MONTHLY_BUDGET_USD` (default 50) is a hard stop on vendor spend. Responses are cached by document
-hash, strategy, model, prompt version and request, so reruns are free. S5 is different: it runs an
-open-weight vision model on your own GPU (`docker compose --profile gpu`), with no vendor involved.
+Uploads with `policy=S5` then use it. To benchmark it from a local checkout, point GSTract at a server you
+run yourself, for example one on port 8001:
+
+```bash
+GSTRACT_OPENAI_COMPAT_BASE_URL=http://localhost:8001/v1 .venv/bin/gstract eval --datasets smoke,test --policies offline-ml,S5 --report
+```
+
+- Any server with an OpenAI-compatible `/v1/chat/completions` endpoint works. Set the model in `gstract/config/models.yaml`.
+- `gstract export-finetune --split dev` writes training data for fine-tuning it.
+- `GSTRACT_MONTHLY_BUDGET_USD` (default 50) stops calls once the estimated GPU cost reaches it.
+- Responses are cached by document hash, strategy, model, prompt version and request, so reruns are free.
 
 ## API
 
@@ -424,7 +419,7 @@ The stack runs:
 Without `REDIS_URL` the API runs jobs in-process, and without `DATABASE_URL` it uses SQLite. That's
 enough for a demo.
 
-Tracing: set `OTEL_EXPORTER_OTLP_ENDPOINT` to any OTLP/HTTP collector, such as Jaeger, Tempo or Langfuse.
+Tracing: set `OTEL_EXPORTER_OTLP_ENDPOINT` to any OTLP/HTTP collector, such as your own Jaeger or Tempo.
 Spans cover the pipeline, each strategy attempt and each model call. They carry ids, models, tokens, cost
 and status, never document text or extracted values.
 
@@ -448,7 +443,7 @@ To update the baseline after a deliberate change, run `make baseline` and commit
   - removes text that is hidden (white, tiny, off-page, under images);
   - checks metadata;
   - masks instruction-like lines in English, Hindi and Tamil, both in the text and in the page image.
-- **Model calls are tool-free.** Document text is passed only inside a quoted block, and the system prompt says that content is data.
+- **Model calls are tool-free.** S5 gets page images after masking, never extracted text, and the prompt says their content is data.
 - **Keys** come only from environment variables. They are never logged or stored.
 - **Synthetic data only** by default. The gold set accepts only already-public invoices.
 
@@ -457,7 +452,7 @@ To update the baseline after a deliberate change, run `make baseline` and commit
 ```
 gstract/
   core/         ingestion, security scan, model clients, cache and budget, router, pipeline, tracing
-  strategies/   S0–S5
+  strategies/   S0, S0M, S5
   rules/        R1–R10
   gst/          GSTIN, states, rates by date, amount in words, e-invoice QR
   generator/    synthetic invoices: data, HTML templates A–J, rendering, degradation, attacks
@@ -475,9 +470,9 @@ web/            demo UI
 ## Known limitations
 
 - Routing is per document: a mixed document takes the route of its hardest page.
-- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The main ways to close the gap without vendors are more layout families in the generator, a labelled real-invoice gold set to train and test on, and a self-hosted open-weight model (S5).
+- S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The main ways to close the gap are more layout families in the generator, a labelled real-invoice gold set to train and test on, and a self-hosted open-weight model (S5).
 - The layout model learns from five synthetic layout families. On held-out templates it adds 3–7 points of critical accuracy on layouts like those (retail bills +6.5, receipts +4.7, handwritten bills +3.4) and about one point on the Tamil B2B layout. Real invoices (the gold set) would be the real test.
 - S0's free-text fields (names, addresses, descriptions) have no checksum, so on scans they almost always go to review.
-- Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text still reaches a model only as quoted data.
+- Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text would then still be visible to S5 in the page image.
 - The gold set has tooling and a guide but no labelled documents yet.
 - Non-goals, as designed: live GST portal checks, other document types, training from scratch, multi-tenancy.

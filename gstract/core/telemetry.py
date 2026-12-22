@@ -1,7 +1,7 @@
 """Optional OpenTelemetry tracing.
 
 Tracing is on only when the `otel` extra is installed and OTEL_EXPORTER_OTLP_ENDPOINT is set (any OTLP/HTTP
-collector: Jaeger, Grafana Tempo, Langfuse's OTel endpoint). Otherwise every call is a cheap no-op.
+collector: Jaeger or Grafana Tempo, self-hosted). Otherwise every call is a cheap no-op.
 
 Spans carry ids, strategy and model names, token counts, cost and status. They never carry document text or
 extracted values: a trace backend is not a place for invoice contents.

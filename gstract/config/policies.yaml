@@ -2,41 +2,19 @@
 # (cheapest) and escalates to the next when validation fails in a way more capability can fix, or
 # when a critical field comes back below the confidence threshold.
 # An attempt is "STRATEGY" or "STRATEGY:model" (models from models.yaml).
+# Optional keys: low_quality {threshold, route}, escalate_on, retry, max_attempts.
 policies:
-  cascade:
-    description: Cheapest first; text route for born-digital PDFs, vision for scans and photos.
-    routes:
-      born_digital: [S1:haiku, S3:haiku, S2:sonnet]
-      scan: [S3:haiku, S2:sonnet, S2:opus]
-      photo: [S3:haiku, S2:sonnet, S2:opus]
-    # very poor pages skip the cheap first try
-    low_quality:
-      threshold: 0.35
-      route: [S2:sonnet, S2:opus]
-    escalate_on: [validation_failure, low_confidence]
-    retry: true
-    max_attempts: 3
-
-  offline:
-    description: No model calls (rules only). Works without any API key.
-    routes: {born_digital: [S0], scan: [S0], photo: [S0]}
-    retry: false
-
   offline-ml:
-    description: Rules plus the local layout model (CPU, no network). Works without any API key.
+    description: Rules plus the local layout model (CPU, no network). The default.
     routes: {born_digital: [S0M], scan: [S0M], photo: [S0M]}
     retry: false
 
-  frontier:
-    description: The strongest model on every document.
-    routes: {born_digital: [S2:opus], scan: [S2:opus], photo: [S2:opus]}
-    retry: true
+  offline:
+    description: Rules only, no model.
+    routes: {born_digital: [S0], scan: [S0], photo: [S0]}
+    retry: false
 
-  # Fixed single-strategy policies for the benchmark matrix (one targeted retry, no escalation).
-  S0: {routes: {born_digital: [S0], scan: [S0], photo: [S0]}, retry: false}
-  S1: {routes: {born_digital: [S1:haiku], scan: [S1:haiku], photo: [S1:haiku]}, retry: true}
-  S2: {routes: {born_digital: [S2:haiku], scan: [S2:haiku], photo: [S2:haiku]}, retry: true}
-  S2-sonnet: {routes: {born_digital: [S2:sonnet], scan: [S2:sonnet], photo: [S2:sonnet]}, retry: true}
-  S3: {routes: {born_digital: [S3:haiku], scan: [S3:haiku], photo: [S3:haiku]}, retry: true}
-  S4: {routes: {born_digital: [S4], scan: [S4], photo: [S4]}, retry: false}
-  S5: {routes: {born_digital: [S5:qwen-vl], scan: [S5:qwen-vl], photo: [S5:qwen-vl]}, retry: true}
+  S5:
+    description: Open-weight vision model on your own GPU server.
+    routes: {born_digital: [S5:qwen-vl], scan: [S5:qwen-vl], photo: [S5:qwen-vl]}
+    retry: true

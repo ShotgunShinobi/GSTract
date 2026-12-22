@@ -1,32 +1,7 @@
-# Models available to strategies. Prices are USD per million tokens (first-party API list prices).
-# Keys are never stored here: Anthropic models use ANTHROPIC_API_KEY (or `ant auth login`);
-# open-weight servers read the env vars named below.
+# Models for the S5 slot. Each is served by your own OpenAI-compatible server (vLLM, for example);
+# the server's URL and optional key come from the environment variables named here.
 models:
-  haiku:
-    provider: anthropic
-    model: claude-haiku-5-5
-    effort: low
-    max_tokens: 16000
-    price: {input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125}
-    # Haiku has no server-side refusal fallback; a refusal escalates through the router instead.
-
-  sonnet:
-    provider: anthropic
-    model: claude-sonnet-5-5
-    effort: low
-    max_tokens: 16000
-    fallbacks: default   # server-side refusal fallback (beta server-side-fallback-2026-07-01)
-    price: {input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50}
-
-  opus:
-    provider: anthropic
-    model: claude-opus-5-5
-    effort: medium
-    max_tokens: 24000
-    fallbacks: default
-    price: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
-
-  # Open-weight VLM served by vLLM (or any OpenAI-compatible server). Cost is GPU time, not tokens.
+  # Open-weight VLM. Cost is GPU time, not tokens.
   qwen-vl:
     provider: openai_compat
     model: Qwen/Qwen2.5-VL-7B-Instruct

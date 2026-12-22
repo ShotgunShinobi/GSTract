@@ -32,8 +32,6 @@ class RuleOutcome(BaseModel):
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
     cost_usd: float = 0.0  # actually spent (0 on a cache hit)
     list_cost_usd: float = 0.0  # what the call costs uncached: the number the benchmark reports
     latency_ms: int = 0
@@ -44,8 +42,6 @@ class Usage(BaseModel):
         return Usage(
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
-            cache_read_tokens=self.cache_read_tokens + other.cache_read_tokens,
-            cache_write_tokens=self.cache_write_tokens + other.cache_write_tokens,
             cost_usd=round(self.cost_usd + other.cost_usd, 6),
             list_cost_usd=round(self.list_cost_usd + other.list_cost_usd, 6),
             latency_ms=self.latency_ms + other.latency_ms,

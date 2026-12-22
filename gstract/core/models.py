@@ -1,12 +1,10 @@
 """Model clients behind one small interface, with per-call metering.
 
-- Anthropic: Messages API with structured outputs (output_config.format json_schema) and effort.
-  Models that support it get server-side refusal fallbacks (fallbacks: "default").
-- OpenAI-compatible HTTP (vLLM, TGI, LM Studio...) for the open-weight slot.
+- OpenAI-compatible HTTP for a server you run yourself (vLLM, TGI, LM Studio...), used by S5.
 - Fake: deterministic responses for tests and dry runs.
 
 Models get no tools. Document text and images are passed as quoted data in the user turn.
-Keys come only from environment variables (or the SDK's own credential chain), never from config files.
+The server's URL and optional key come only from environment variables, never from config files.
 """
 
 from __future__ import annotations
@@ -32,8 +30,6 @@ from PIL import Image
 from gstract.result import Usage
 from gstract.settings import settings
 
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
-
 
 class ModelError(RuntimeError):
     pass
@@ -46,16 +42,11 @@ class BudgetExceeded(ModelError):
 @dataclass
 class ModelSpec:
     name: str
-    provider: str  # anthropic | openai_compat | fake
+    provider: str  # openai_compat | fake
     model: str
     price_input: float = 0.0  # USD per million tokens
     price_output: float = 0.0
-    price_cache_read: float = 0.0
-    price_cache_write: float = 0.0
-    effort: str | None = None
-    thinking: str = "adaptive"  # adaptive | disabled (only where the model accepts it)
     max_tokens: int = 16000
-    fallbacks: str | None = None  # "default" enables server-side refusal fallbacks
     image_max_edge: int = 2576
     image_max_tokens: int = 4784
     image_patch: int = 28
@@ -65,9 +56,7 @@ class ModelSpec:
     extra: dict = field(default_factory=dict)
 
     def cost(self, u: Usage) -> float:
-        return round((u.input_tokens * self.price_input + u.output_tokens * self.price_output
-                      + u.cache_read_tokens * self.price_cache_read
-                      + u.cache_write_tokens * self.price_cache_write) / 1e6, 6)
+        return round((u.input_tokens * self.price_input + u.output_tokens * self.price_output) / 1e6, 6)
 
 
 @dataclass
@@ -158,78 +147,6 @@ def parse_json(text: str) -> Any:
     return None
 
 
-# ------------------------------------------------------------------ Anthropic
-
-
-class AnthropicClient(ModelClient):
-    def __init__(self, spec: ModelSpec, client: Any = None):
-        self.spec = spec
-        if client is None:
-            try:
-                import anthropic
-            except ImportError as e:  # vendor SDKs are opt-in
-                raise ModelError("this policy calls the Anthropic API, which is not installed: "
-                                 "pip install 'gstract[vendors]', or use the offline-ml policy") from e
-
-            kwargs: dict = {"timeout": spec.timeout_s, "max_retries": 3}
-            if spec.api_key_env and os.environ.get(spec.api_key_env):
-                kwargs["api_key"] = os.environ[spec.api_key_env]
-            client = anthropic.Anthropic(**kwargs)
-        self.client = client
-
-    def _content(self, req: ModelRequest) -> list[dict]:
-        content: list[dict] = []
-        for p in req.parts:
-            if isinstance(p, ImagePart):
-                if p.label:
-                    content.append({"type": "text", "text": p.label})
-                data, media = encode_image(p.image, "JPEG" if p.image.size > 3_000_000 else "PNG")
-                content.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
-            else:
-                content.append({"type": "text", "text": p})
-        return content
-
-    def complete(self, req: ModelRequest) -> ModelResponse:
-        s = self.spec
-        params: dict[str, Any] = {
-            "model": s.model,
-            "max_tokens": req.max_tokens or s.max_tokens,
-            # the system prompt is stable across documents, so it is cached
-            "system": [{"type": "text", "text": req.system, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": self._content(req)}],
-        }
-        output_config: dict[str, Any] = {}
-        if s.effort:
-            output_config["effort"] = s.effort
-        if req.schema:
-            output_config["format"] = {"type": "json_schema", "schema": req.schema}
-        if output_config:
-            params["output_config"] = output_config
-        if s.thinking == "disabled":
-            params["thinking"] = {"type": "disabled"}
-        t0 = time.monotonic()
-        if s.fallbacks:
-            stream_ctx = self.client.beta.messages.stream(betas=[FALLBACK_BETA], fallbacks=s.fallbacks, **params)
-        else:
-            stream_ctx = self.client.messages.stream(**params)
-        with stream_ctx as stream:
-            msg = stream.get_final_message()
-        latency = int((time.monotonic() - t0) * 1000)
-        u = msg.usage
-        usage = Usage(input_tokens=u.input_tokens or 0, output_tokens=u.output_tokens or 0,
-                      cache_read_tokens=getattr(u, "cache_read_input_tokens", 0) or 0,
-                      cache_write_tokens=getattr(u, "cache_creation_input_tokens", 0) or 0,
-                      latency_ms=latency, calls=1)
-        usage.cost_usd = s.cost(usage)
-        if msg.stop_reason == "refusal":
-            raise ModelError(f"model declined the request (refusal: {getattr(msg, 'stop_details', None)})")
-        text = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text")
-        if msg.stop_reason == "max_tokens":
-            raise ModelError(f"output cut off at max_tokens={params['max_tokens']}")
-        return ModelResponse(text=text, data=parse_json(text), usage=usage, model_served=getattr(msg, "model", s.model),
-                             stop_reason=msg.stop_reason)
-
-
 # ------------------------------------------------------------------ OpenAI-compatible (open weights)
 
 
@@ -316,7 +233,6 @@ def load_models(path: str | None = None) -> dict[str, ModelSpec]:
         known = set(ModelSpec.__dataclass_fields__)
         extra = {k: m.pop(k) for k in list(m) if k not in known}
         out[name] = ModelSpec(name=name, price_input=price.get("input", 0), price_output=price.get("output", 0),
-                              price_cache_read=price.get("cache_read", 0), price_cache_write=price.get("cache_write", 0),
                               extra=extra, **m)
     return out
 
@@ -346,12 +262,9 @@ def get_client(name: str) -> ModelClient:
     if name not in specs:
         raise ModelError(f"unknown model {name!r}; configured: {sorted(specs)}")
     spec = specs[name]
-    if spec.provider == "anthropic":
-        client: ModelClient = AnthropicClient(spec)
-    elif spec.provider == "openai_compat":
-        client = OpenAICompatClient(spec)
-    else:
+    if spec.provider != "openai_compat":
         raise ModelError(f"{name}: provider {spec.provider!r} needs a registered client")
+    client = OpenAICompatClient(spec)
     _client_cache[name] = client
     return client
 

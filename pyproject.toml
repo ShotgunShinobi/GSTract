@@ -40,10 +40,7 @@ dependencies = [
 [project.optional-dependencies]
 generator = ["playwright==1.63.0"]
 postgres = ["psycopg[binary]>=3.1"]
-docling = ["docling>=2"]
 otel = ["opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp>=1.25"]
-# Opt-in only: hosted model APIs (Anthropic for S1-S3). Nothing in the default install or policy uses them.
-vendors = ["anthropic>=0.60"]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.5", "mypy>=1.10", "fakeredis>=2.23", "types-PyYAML", "types-requests"]
 
 [project.scripts]
