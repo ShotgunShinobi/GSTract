@@ -31,7 +31,7 @@ upload ─► ingest ─► security scan ─► router ─► strategy         
 There is no code for any hosted model or extraction API. The default policy, `offline-ml`, uses only
 open-source software that runs locally:
 
-- Tesseract for OCR;
+- Tesseract for OCR (the system package on Linux, the `tesserocr` library on Windows);
 - LightGBM for the 2.4 MB layout model that ships in the repository;
 - Postgres and Redis for the service.
 
@@ -45,48 +45,70 @@ else depends on it.
 
 ## Quick start
 
-You need Python 3.12, [uv](https://docs.astral.sh/uv/), and Tesseract with the `eng`, `hin` and `tam`
-language packs. The generator also needs fonts:
+You need Python 3.12. One script creates a virtual environment in `.venv` and installs everything into this
+folder, including Chromium for the invoice generator:
 
 ```bash
-sudo apt-get install tesseract-ocr tesseract-ocr-hin tesseract-ocr-tam fonts-noto-core fonts-lohit-deva fonts-lohit-taml fonts-comic-neue
+python scripts/setup.py
 ```
 
-Create the venv and install everything, including Chromium for the generator:
+**Windows:** nothing is installed on the system. OCR comes from the `tesserocr` library, which has Tesseract
+inside, and the script downloads the fonts and the English, Hindi and Tamil language data into `assets/`.
+
+**Linux:** install Tesseract and the fonts first:
 
 ```bash
-make install
+sudo apt-get install tesseract-ocr tesseract-ocr-hin tesseract-ocr-tam fonts-dejavu-core fonts-noto-core fonts-lohit-deva fonts-lohit-taml fonts-comic-neue
 ```
 
-Generate all synthetic splits (about 4 minutes on 4 cores):
+Activate the environment (the commands below assume it is active):
+
+| | |
+|---|---|
+| Windows PowerShell | `.venv\Scripts\Activate.ps1` |
+| Windows cmd | `.venv\Scripts\activate.bat` |
+| Git Bash | `source .venv/Scripts/activate` |
+| Linux | `source .venv/bin/activate` |
+
+Build the 50 smoke documents (under a minute), or all 850 synthetic documents with `materialize dev`, `test`
+and `adversarial`:
 
 ```bash
-make data
+gstract materialize smoke
 ```
+
+`gstract generate` does the same but also rewrites the frozen manifests in `datasets/`; use it only after
+changing the generator.
 
 Extract one document and print the result JSON:
 
 ```bash
-.venv/bin/gstract extract data/dev/docs/dev-A-0000.pdf
+gstract extract data/dev/docs/dev-A-0012.pdf
 ```
 
-Evaluate the `offline` and `offline-ml` policies on the smoke set and write an HTML report:
+Evaluate the `offline` and `offline-ml` policies on the smoke set, write an HTML report, and compare with the
+saved baseline:
 
 ```bash
-make eval
+gstract eval --datasets smoke --policies offline,offline-ml --report
+gstract gate
 ```
 
-Start the API and web UI on http://localhost:8000:
+Start the API and web UI on http://localhost:8000. Set the key first: `$env:GSTRACT_API_KEYS = "demo:<key>"` in
+PowerShell, `export GSTRACT_API_KEYS="demo:<key>"` in bash, with a long random `<key>`.
 
 ```bash
-GSTRACT_API_KEYS=demo:pick-a-long-random-key make serve
+uvicorn gstract.api.app:app --port 8000
 ```
 
-Retrain the layout model after changing the generator or the features:
+Run the tests, or retrain the layout model after changing the generator or the features:
 
 ```bash
-.venv/bin/gstract train-layout --split dev
+pytest
+gstract train-layout --split dev
 ```
+
+On Linux, `make help` lists shortcuts for these.
 
 ## Strategies and routing
 
@@ -437,7 +459,7 @@ To update the baseline after a deliberate change, run `make baseline` and commit
 
 ## Security model
 
-- **Documents are untrusted.** Parsing runs in a subprocess with memory, CPU-time and file-size limits, with secrets stripped from its environment.
+- **Documents are untrusted.** Parsing runs in a subprocess with memory and CPU-time limits, with secrets stripped from its environment. Linux also limits file size; Windows has no such limit.
 - **The security scan** runs before any model:
   - compares the PDF text layer with OCR;
   - removes text that is hidden (white, tiny, off-page, under images);
