@@ -124,7 +124,9 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
             img = np.asarray(pp.render(scale=scale).to_pil().convert("RGB"))
             plp = pl.pages[i]
             chars = [_char_dict(c, plp) for c in plp.chars]
-            words = plp.extract_words(keep_blank_chars=False, use_text_flow=False, extra_attrs=["size"])
+            twice = overprinted(plp.chars)
+            text_page = plp.filter(lambda o, twice=twice: id(o) not in twice) if twice else plp
+            words = text_page.extract_words(keep_blank_chars=False, use_text_flow=False, extra_attrs=["size"])
             tokens = []
             for w in words:
                 bbox = _clip_box((w["x0"] / plp.width, w["top"] / plp.height, w["x1"] / plp.width,
@@ -147,6 +149,19 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
     doc_kind: InputKind = _image_kind(image_pages) if image_pages and len(image_pages) * 2 > len(pages) \
         else "born_digital"
     return pages, doc_kind, meta
+
+
+def overprinted(chars: list[dict], tol_pt: float = 0.5) -> set[int]:
+    """ids of characters that repeat one already printed on the same spot (text shadows, fake bold)."""
+    seen: dict[tuple, list[tuple[float, float]]] = {}
+    out = set()
+    for c in chars:
+        spots = seen.setdefault((c["text"], c.get("fontname"), round(float(c.get("size") or 0), 1)), [])
+        if any(abs(c["x0"] - x) <= tol_pt and abs(c["top"] - y) <= tol_pt for x, y in spots):
+            out.add(id(c))
+        else:
+            spots.append((c["x0"], c["top"]))
+    return out
 
 
 def _char_dict(c: dict, page) -> dict:
