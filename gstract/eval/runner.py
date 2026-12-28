@@ -61,6 +61,7 @@ _pipe = None
 def _init(policy: str, security_scan: bool, ocr_langs: str, today: str | None, cache: bool) -> None:
     global _pipe
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", "1")  # what Windows builds listen to
     from gstract.core.cache import ResponseCache
     from gstract.core.pipeline import Pipeline
     from gstract.core.preprocess import IngestOptions

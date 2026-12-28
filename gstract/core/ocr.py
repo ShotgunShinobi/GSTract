@@ -152,7 +152,7 @@ def _receive(f: IO[bytes]) -> tuple[dict, bytes]:
 
 def _start_helper() -> subprocess.Popen:
     exe, env = python_command()
-    env.setdefault("OMP_THREAD_LIMIT", "1")
+    env["OMP_NUM_THREADS"] = "1"  # one page per process; the Windows build ignores OMP_THREAD_LIMIT
     return subprocess.Popen([exe, "-m", "gstract.core.ocr", str(tessdata_dir())], env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
