@@ -73,10 +73,14 @@ def _init(policy: str, security_scan: bool, ocr_langs: str, today: str | None, c
 
 
 def _run_one(row: dict) -> dict:
+    from gstract.core.ocr import OcrUnavailable
+
     assert _pipe is not None
     t0 = time.monotonic()
     try:
         res = _pipe.run_file(row["_doc_path"], document_id=row["doc_id"])
+    except OcrUnavailable:  # nothing is set up to read scans: stop instead of scoring every page as a failure
+        raise
     except Exception as e:  # a crash is a failed document, not a failed run
         from gstract.result import ExtractionResult
 
@@ -109,6 +113,7 @@ def git_info() -> dict:
 
 
 def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
+    from gstract.core import ocr
     from gstract.core.models import load_models
     from gstract.core.router import get_policy
 
@@ -134,12 +139,6 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
     prompts = sorted({a for j in per_job for a in j.get("prompt_versions", [])})
     prompt_dir = Path(__file__).resolve().parent.parent / "prompts"
     prompt_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()[:12] for p in sorted(prompt_dir.glob("*.md"))}
-    try:
-        import pytesseract
-
-        tess = str(pytesseract.get_tesseract_version())
-    except Exception:
-        tess = "unavailable"
     return {
         "git": git_info(),
         "datasets": ds,
@@ -149,7 +148,7 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
         "prompt_files": prompt_hashes,
         "settings": {"confidence_threshold": s.confidence_threshold, "dpi": s.dpi, "ocr_langs": cfg.ocr_langs,
                      "security_scan": cfg.security_scan},
-        "tools": {"python": sys.version.split()[0], "tesseract": tess},
+        "tools": {"python": sys.version.split()[0], "tesseract": ocr.version(), "ocr_engine": ocr.engine()},
         "layout_model": _layout_model_hash(),
         "command": " ".join(sys.argv),
     }

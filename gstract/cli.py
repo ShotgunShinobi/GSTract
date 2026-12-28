@@ -125,6 +125,13 @@ def cmd_train_layout(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fetch_assets(a: argparse.Namespace) -> int:
+    from gstract.assets import fetch_assets
+
+    print(f"fonts and OCR language data are in {fetch_assets()}")
+    return 0
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from gstract.worker.jobs import run_worker
 
@@ -204,6 +211,9 @@ def main(argv: list[str] | None = None) -> int:
     tl.add_argument("--rounds", type=int, default=100)
     tl.add_argument("--out", default=None, help="model file (default: gstract/config/layout_model.txt.gz)")
     tl.set_defaults(fn=cmd_train_layout)
+
+    fa = sub.add_parser("fetch-assets", help="download fonts and OCR language data into assets/ (Windows)")
+    fa.set_defaults(fn=cmd_fetch_assets)
 
     w = sub.add_parser("worker", help="run a job worker")
     w.add_argument("--burst", action="store_true")

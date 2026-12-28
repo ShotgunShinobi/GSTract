@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from gstract.core import ocr
 from gstract.core.bundle import DocumentBundle, InputKind, Page, Token
 from gstract.gst.einvoice import verify_qr
 from gstract.settings import settings
@@ -422,16 +423,19 @@ def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: 
         passes = [(langs, "6"), ("eng", "11")]
     else:
         passes = [(langs, "3")]
-    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{passes}|v2".encode()).hexdigest()
+    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{passes}|{ocr.engine()}|v3".encode()).hexdigest()
     cache = settings().cache_dir / "ocr" / key[:2] / f"{key}.json"
     if cache.exists():
         try:
             return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text(encoding="utf-8"))]
         except (OSError, ValueError, IndexError):
             pass
-    out = _tesseract(img, page, *passes[0])
-    for lg, psm in passes[1:]:
-        out = merge_ocr(out, _tesseract(img, page, lg, psm))
+    results = [_tesseract(img, page, lg, psm) for lg, psm in passes]
+    out = results[0] or []
+    for r in results[1:]:
+        out = merge_ocr(out, r or [])
+    if any(r is None for r in results):  # a timeout may not repeat; caching it would lose the page for good
+        return out
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
@@ -490,30 +494,16 @@ def merge_ocr(a: list[Token], b: list[Token], overlap: float = 0.4) -> list[Toke
 OCR_PASS_TIMEOUT_S = 60  # Tesseract can spin for many minutes on a pathological page; one pass may not
 
 
-def _tesseract(img: np.ndarray, page: int, langs: str, psm: str) -> list[Token]:
-    import pytesseract
-
+def _tesseract(img: np.ndarray, page: int, langs: str, psm: str) -> list[Token] | None:
+    """One OCR pass; None when it failed, so the other pass still counts and the result is not cached."""
     h, w = img.shape[:2]
-    pil = Image.fromarray(img)
     try:
-        try:
-            d = pytesseract.image_to_data(pil, lang=langs, config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
-                                          timeout=OCR_PASS_TIMEOUT_S)
-        except pytesseract.TesseractError:
-            d = pytesseract.image_to_data(pil, lang="eng", config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
-                                          timeout=OCR_PASS_TIMEOUT_S)
-    except RuntimeError:  # timed out: this pass reads nothing, the other pass still counts
-        logging.getLogger(__name__).warning("OCR pass psm %s timed out on page %s", psm, page)
-        return []
-    out = []
-    for i, text in enumerate(d["text"]):
-        text = (text or "").strip()
-        conf = float(d["conf"][i])
-        if not text or conf < 0:
-            continue
-        x, y, bw, bh = d["left"][i], d["top"][i], d["width"][i], d["height"][i]
-        out.append(Token(text, page, (x / w, y / h, (x + bw) / w, (y + bh) / h), conf / 100, "ocr"))
-    return out
+        words = ocr.read(img, langs, psm, OCR_PASS_TIMEOUT_S)
+    except ocr.OcrError as e:
+        logging.getLogger(__name__).warning("OCR pass psm %s failed on page %s: %s", psm, page, e)
+        return None
+    return [Token(text.strip(), page, (x / w, y / h, (x + bw) / w, (y + bh) / h), conf / 100, "ocr")
+            for text, conf, x, y, bw, bh in words if text.strip() and conf >= 0]
 
 
 def _read_qr(pages: list[Page]) -> list[str]:

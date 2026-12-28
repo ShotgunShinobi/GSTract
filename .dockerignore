@@ -2,6 +2,7 @@
 .git
 data
 var
+assets
 runs
 **/__pycache__
 *.egg-info
