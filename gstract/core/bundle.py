@@ -169,7 +169,7 @@ def save_bundle(bundle: DocumentBundle, directory) -> None:
             "original_size": list(p.original_size), "quality": p.quality, "chars": p.chars,
             "width_pt": p.width_pt, "height_pt": p.height_pt} for p in bundle.pages],
     }
-    (d / "bundle.json").write_text(json.dumps(doc))
+    (d / "bundle.json").write_text(json.dumps(doc), encoding="utf-8", newline="\n")
 
 
 def load_bundle(directory) -> DocumentBundle:
@@ -179,7 +179,7 @@ def load_bundle(directory) -> DocumentBundle:
     from gstract.gst.einvoice import QRVerification
 
     d = Path(directory)
-    doc = json.loads((d / "bundle.json").read_text())
+    doc = json.loads((d / "bundle.json").read_text(encoding="utf-8"))
     with np.load(d / "images.npz", allow_pickle=False) as imgs:
         images = {k: imgs[k] for k in imgs.files}
 

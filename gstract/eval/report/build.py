@@ -120,7 +120,7 @@ def _gallery(run_dir: Path, dataset: str, policy: str, out_dir: Path, limit: int
     except FileNotFoundError:
         meta = {}
     picks: list[tuple[int, dict, dict]] = []
-    for line in res_path.read_text().splitlines():
+    for line in res_path.read_text(encoding="utf-8").splitlines():
         o = json.loads(line)
         for f in o["score"]["fields"]:
             if f["correct"]:
@@ -144,7 +144,7 @@ def _gallery(run_dir: Path, dataset: str, policy: str, out_dir: Path, limit: int
         m = meta.get(doc, {})
         gt_ev = {}
         if m.get("_gt_path"):
-            gt_ev = json.loads(Path(m["_gt_path"]).read_text()).get("evidence", {}).get(f["path"], {})
+            gt_ev = json.loads(Path(m["_gt_path"]).read_text(encoding="utf-8")).get("evidence", {}).get(f["path"], {})
         page = gt_ev.get("page") or f.get("page") or 1
         img_html = ""
         if m.get("_doc_path"):
@@ -176,7 +176,7 @@ def build_reports(run_ids: list[str] | None = None, out_dir: str | None = None) 
         idx_path = s.runs_dir / "index.json"
         if not idx_path.exists():
             raise FileNotFoundError("no runs yet: run `gstract eval` first")
-        run_ids = [json.loads(idx_path.read_text())[-1]["run_id"]]
+        run_ids = [json.loads(idx_path.read_text(encoding="utf-8"))[-1]["run_id"]]
     summaries = [load_run(r) for r in run_ids]
     out = Path(out_dir) if out_dir else s.runs_dir / summaries[-1]["run_id"] / "report"
     out.mkdir(parents=True, exist_ok=True)
@@ -220,6 +220,6 @@ def build_reports(run_ids: list[str] | None = None, out_dir: str | None = None) 
         parts += ["<h2>Provenance</h2>", f"<pre>{html.escape(json.dumps(sm['provenance'], indent=2))}</pre>"]
     parts.append("</main></body></html>")
     page = out / "index.html"
-    page.write_text("".join(parts))
-    (out / "leaderboard.json").write_text(json.dumps(jobs, indent=2))
+    page.write_text("".join(parts), encoding="utf-8", newline="\n")
+    (out / "leaderboard.json").write_text(json.dumps(jobs, indent=2), encoding="utf-8", newline="\n")
     return str(page)

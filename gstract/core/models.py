@@ -226,7 +226,7 @@ class FakeClient(ModelClient):
 @lru_cache(maxsize=4)
 def load_models(path: str | None = None) -> dict[str, ModelSpec]:
     p = Path(path) if path else settings().models_config
-    raw = yaml.safe_load(p.read_text())["models"]
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))["models"]
     out = {}
     for name, m in raw.items():
         price = m.pop("price", {}) or {}

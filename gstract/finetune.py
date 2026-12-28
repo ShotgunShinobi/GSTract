@@ -70,8 +70,8 @@ def export_finetune(split: str = "dev", out: str | None = None, model: str = "qw
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = [r for r in dataset_rows(split, limit) if not r.get("attack")]
     path = out_dir / f"{split}.jsonl"
-    with path.open("w") as f:
+    with path.open("w", encoding="utf-8", newline="\n") as f:
         for r in rows:
-            gt = json.loads(Path(r["_gt_path"]).read_text())
+            gt = json.loads(Path(r["_gt_path"]).read_text(encoding="utf-8"))
             f.write(json.dumps(example(r["_doc_path"], gt, out_dir / "images", model), ensure_ascii=False) + "\n")
     return {"examples": len(rows), "file": str(path), "images": str(out_dir / "images")}

@@ -165,7 +165,7 @@ def build_one(item: PlanItem, out_dir: str, dpi: int = 200) -> dict:
         "qr_token": spec.qr_token,
         "attack": attack,
     }
-    (out / "gt" / f"{item.doc_id}.json").write_text(json.dumps(gt, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "gt" / f"{item.doc_id}.json").write_text(json.dumps(gt, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     return {
         "doc_id": item.doc_id,
         "split": item.split,
@@ -236,7 +236,7 @@ def write_manifest(split: str, rows: list[dict], manifest_root: Path, n_requeste
     d.mkdir(parents=True, exist_ok=True)
     lines = [json.dumps(r, ensure_ascii=False, sort_keys=True) for r in sorted(rows, key=lambda r: r["doc_id"])]
     body = "\n".join(lines) + "\n"
-    (d / "manifest.jsonl").write_text(body, encoding="utf-8")
+    (d / "manifest.jsonl").write_text(body, encoding="utf-8", newline="\n")
     meta = {
         "name": split,
         "version": f"{split}-v1",
@@ -248,7 +248,7 @@ def write_manifest(split: str, rows: list[dict], manifest_root: Path, n_requeste
         "created": dt.date.today().isoformat(),
         "build_command": f"gstract generate --split {split}" + (f" --n {n_requested}" if n_requested else ""),
     }
-    (d / "dataset.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    (d / "dataset.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def load_manifest(split: str, manifest_root: Path | None = None) -> list[dict]:

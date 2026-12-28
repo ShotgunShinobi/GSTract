@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 import time
@@ -208,6 +209,9 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--burst", action="store_true")
     w.set_defaults(fn=cmd_worker)
 
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles default to a code page without Hindi, Tamil or ₹
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     a = p.parse_args(argv)
     return a.fn(a)
 

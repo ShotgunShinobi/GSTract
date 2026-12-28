@@ -20,7 +20,7 @@ def check_gate(run: str, baseline: str, max_drop_points: float = 2.0, dataset: s
     bpath = _baseline_path(baseline)
     if not bpath.exists():
         return False, [f"no baseline at {bpath}; create one with `gstract gate --run {run} --write-baseline`"]
-    base = json.loads(bpath.read_text())
+    base = json.loads(bpath.read_text(encoding="utf-8"))
     ok, lines = True, [f"run {summary['run_id']} vs baseline {base.get('run_id', '?')} ({base.get('git_sha', '?')[:7]})"]
     jobs = {(j["dataset"], j["policy"]): j for j in summary["jobs"]}
     compared = 0
@@ -62,5 +62,5 @@ def write_baseline(run: str, baseline: str, dataset: str = "smoke") -> Path:
     out.write_text(json.dumps({"run_id": summary["run_id"], "git_sha": summary["provenance"]["git"]["sha"],
                                "dataset": dataset,
                                "dataset_version": summary["provenance"]["datasets"].get(dataset, {}).get("version"),
-                               "policies": pols}, indent=2) + "\n")
+                               "policies": pols}, indent=2) + "\n", encoding="utf-8", newline="\n")
     return out

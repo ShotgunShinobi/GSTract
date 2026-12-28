@@ -39,7 +39,7 @@ class ResponseCache:
         if not p.exists():
             return None
         try:
-            return json.loads(p.read_text())
+            return json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
 
@@ -49,7 +49,7 @@ class ResponseCache:
         p = self._path(key)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(value))
+        tmp.write_text(json.dumps(value), encoding="utf-8", newline="\n")
         tmp.replace(p)
 
 
@@ -65,7 +65,7 @@ class SpendLedger:
         if not self.path.exists():
             return 0.0
         total = 0.0
-        with self.path.open() as f:
+        with self.path.open(encoding="utf-8") as f:
             for line in f:
                 try:
                     row = json.loads(line)
@@ -86,5 +86,5 @@ class SpendLedger:
     def record(self, **row: Any) -> None:
         row.setdefault("ts", dt.datetime.now(dt.UTC).isoformat(timespec="seconds"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with _lock, self.path.open("a") as f:
+        with _lock, self.path.open("a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")

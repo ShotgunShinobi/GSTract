@@ -426,7 +426,7 @@ def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: 
     cache = settings().cache_dir / "ocr" / key[:2] / f"{key}.json"
     if cache.exists():
         try:
-            return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text())]
+            return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text(encoding="utf-8"))]
         except (OSError, ValueError, IndexError):
             pass
     out = _tesseract(img, page, *passes[0])
@@ -435,7 +435,7 @@ def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: 
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps([[t.text, list(t.bbox), t.conf] for t in out]))
+        tmp.write_text(json.dumps([[t.text, list(t.bbox), t.conf] for t in out]), encoding="utf-8", newline="\n")
         tmp.replace(cache)
     except OSError:
         pass

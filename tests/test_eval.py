@@ -77,7 +77,7 @@ def test_aggregate_and_gate(invoice, tmp_path, monkeypatch):
         d.mkdir(parents=True)
         (d / "summary.json").write_text(json.dumps({
             "run_id": run_id, "provenance": {"git": {"sha": "abc1234"}, "datasets": {"smoke": {"version": "v1"}}},
-            "jobs": [{"dataset": "smoke", "policy": "offline-ml", "metrics": metrics}]}))
+            "jobs": [{"dataset": "smoke", "policy": "offline-ml", "metrics": metrics}]}), encoding="utf-8")
 
     write_run("base", {"field_accuracy": 0.95, "silent_critical": ["d1:totals.grand_total"]})
     baseline = tmp_path / "baseline.json"
@@ -93,6 +93,6 @@ def test_aggregate_and_gate(invoice, tmp_path, monkeypatch):
     d = tmp_path / "runs" / "other"
     d.mkdir(parents=True)
     (d / "summary.json").write_text(json.dumps({"run_id": "other", "provenance": {}, "jobs": [
-        {"dataset": "adversarial", "policy": "offline-ml", "metrics": {"field_accuracy": 0.99, "silent_critical": []}}]}))
+        {"dataset": "adversarial", "policy": "offline-ml", "metrics": {"field_accuracy": 0.99, "silent_critical": []}}]}), encoding="utf-8")
     ok, lines = check_gate("other", str(baseline))
     assert not ok and any("no smoke results" in ln for ln in lines)
