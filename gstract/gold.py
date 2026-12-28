@@ -162,7 +162,7 @@ def prepare(src_dir: str, url_prefix: str = "/data/local-files/?d=") -> dict[str
         tasks.append({"data": {
             "doc_id": doc_id, "file": f"docs/{dest.name}", "sha256": sha,
             "source_url": meta.get("source_url", ""), "license": meta.get("license", ""),
-            "pages": [url_prefix + str(p.relative_to(s.data_dir)) for p in pages],
+            "pages": [url_prefix + p.relative_to(s.data_dir).as_posix() for p in pages],
         }})
     out = base / "label_studio_tasks.json"
     out.write_text(json.dumps(tasks, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
