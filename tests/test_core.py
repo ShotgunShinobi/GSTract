@@ -191,6 +191,18 @@ def test_overprint_keeps_real_double_letters():
     assert overprinted(once + again) == {id(x) for x in again}
 
 
+@pytest.mark.parametrize("policy", ["offline", "offline-ml"])
+def test_a_page_without_text_goes_to_review(policy):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (800, 1100), "white").save(buf, "PNG")
+    res = Pipeline(policy, ledger=SpendLedger(), today=TODAY, ingest=OPTS).run_bundle(load_bytes(buf.getvalue(), "b.png", OPTS))
+    assert res.status == "needs_review" and not res.attempts[0].error
+
+
 # ------------------------------------------------------------------ pipeline with a fake model
 
 

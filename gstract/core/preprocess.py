@@ -13,6 +13,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import cv2
@@ -125,7 +126,7 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
             plp = pl.pages[i]
             chars = [_char_dict(c, plp) for c in plp.chars]
             twice = overprinted(plp.chars)
-            text_page = plp.filter(lambda o, twice=twice: id(o) not in twice) if twice else plp
+            text_page = plp.filter(partial(_not_in, twice)) if twice else plp
             words = text_page.extract_words(keep_blank_chars=False, use_text_flow=False, extra_attrs=["size"])
             tokens = []
             for w in words:
@@ -149,6 +150,10 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
     doc_kind: InputKind = _image_kind(image_pages) if image_pages and len(image_pages) * 2 > len(pages) \
         else "born_digital"
     return pages, doc_kind, meta
+
+
+def _not_in(ids: set[int], obj: dict) -> bool:
+    return id(obj) not in ids
 
 
 def overprinted(chars: list[dict], tol_pt: float = 0.5) -> set[int]:

@@ -220,7 +220,7 @@ def find(lines: list[Line], label: str | re.Pattern, value: str | re.Pattern | N
     `accept(seg, label_match)` can reject a label occurrence by its context."""
     lab = re.compile(label, re.I) if isinstance(label, str) else label
     val = re.compile(value, re.I) if isinstance(value, str) else value
-    rng = range(start, stop if stop is not None else len(lines))
+    rng = range(start, min(len(lines), stop if stop is not None else len(lines)))
     for li in (reversed(rng) if reverse else rng):
         ln = lines[li]
         for si, seg in enumerate(ln.segs):
