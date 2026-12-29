@@ -35,7 +35,7 @@ DEFAULT_CONFIDENCE = 0.5
 
 @lru_cache(maxsize=32)
 def prompt(name: str) -> str:
-    return (PROMPTS / f"{name}.md").read_text().strip()
+    return (PROMPTS / f"{name}.md").read_text(encoding="utf-8").strip()
 
 
 def prompt_version(strategy: str, *names: str, schema: dict | None = None) -> str:

@@ -28,7 +28,7 @@ class Policy:
 @lru_cache(maxsize=4)
 def load_policies(path: str | None = None) -> dict[str, Policy]:
     p = Path(path) if path else settings().policies_config
-    raw = yaml.safe_load(p.read_text())["policies"]
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))["policies"]
     out = {}
     for name, cfg in raw.items():
         routes = cfg["routes"]

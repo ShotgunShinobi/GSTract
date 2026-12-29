@@ -1,0 +1,4 @@
+# LF everywhere, also on Windows: dataset manifests and prompts are hashed byte for byte.
+* text=auto eol=lf
+*.gz binary
+*.png binary

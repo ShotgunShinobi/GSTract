@@ -28,7 +28,7 @@ from gstract.core.models import (
     register_client,
 )
 from gstract.core.pipeline import Pipeline
-from gstract.core.preprocess import IngestOptions, load_bytes, ocr_tokens, rectify, rotate
+from gstract.core.preprocess import IngestOptions, load_bytes, ocr_tokens, overprinted, rectify, rotate
 from gstract.core.router import Policy
 from gstract.generator.data import build_invoice
 from gstract.normalize import norm_id, to_number
@@ -172,6 +172,35 @@ def test_born_digital_ingest_and_s0(renderer):
             assert got.status == "accepted", (f, got.decided_by)
     rows = [k for k in want if k.startswith("line_items[") and k.endswith(".taxable_value")]
     assert all(res.fields[k].value == pytest.approx(want[k]) for k in rows)
+
+
+def test_text_printed_twice_on_the_same_spot_is_read_once(renderer):
+    # shadows and fake bold write every character again; "316" must not become "331166"
+    spec, _, pdf, _ = _rendered(renderer, "J", 63)
+    tokens = [t.text for t in load_bytes(pdf, "j.pdf", OPTS).pages[0].text_tokens]
+    assert spec.invoice.invoice_number in tokens
+
+
+def test_overprint_keeps_real_double_letters():
+    def c(text, x0, top=10.0, font="F"):
+        return {"text": text, "x0": x0, "top": top, "fontname": font, "size": 8.0}
+
+    once = [c("1", 10), c("1", 14.5), c("l", 20), c("l", 21.8), c("7", 30), c("7", 30, top=19)]
+    assert overprinted(once) == set()
+    again = [c("1", 10.3), c("l", 21.8)]
+    assert overprinted(once + again) == {id(x) for x in again}
+
+
+@pytest.mark.parametrize("policy", ["offline", "offline-ml"])
+def test_a_page_without_text_goes_to_review(policy):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (800, 1100), "white").save(buf, "PNG")
+    res = Pipeline(policy, ledger=SpendLedger(), today=TODAY, ingest=OPTS).run_bundle(load_bytes(buf.getvalue(), "b.png", OPTS))
+    assert res.status == "needs_review" and not res.attempts[0].error
 
 
 # ------------------------------------------------------------------ pipeline with a fake model

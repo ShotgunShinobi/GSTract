@@ -143,6 +143,27 @@ def test_reconcile_does_not_trust_equal_halves_alone():
     assert f.conf("totals.cgst") < 0.8 and f.conf("totals.sgst") < 0.8
 
 
+@pytest.mark.parametrize("same_print", [True, False])
+def test_reconcile_does_not_read_two_tax_halves_as_a_bill_without_tax(same_print):
+    # garbled labels: CGST's amount was taken for the taxable value, and it or SGST's for the grand total
+    c = {k: [] for k in ("taxable_value", "cgst", "sgst", "igst", "cess", "round_off", "grand_total", "total")}
+    taxable = _c(146.22, "taxable_value")
+    bare = Cand(146.22, taxable.tokens, "same", "unlabeled") if same_print else _c(146.22, "unlabeled")
+    c["taxable_value"] = [taxable]
+    f = _fields()
+    reconcile(c, None, {}, None, [], [bare], f, 0.9)
+    assert f.conf("totals.taxable_value") < 0.8 and f.conf("totals.grand_total") < 0.8
+    assert f.absent.get("totals.cgst", 0) < 0.8 and f.absent.get("totals.sgst", 0) < 0.8
+
+
+def test_reconcile_accepts_a_bill_without_tax_when_both_amounts_are_labelled():
+    c = {k: [] for k in ("taxable_value", "cgst", "sgst", "igst", "cess", "round_off", "grand_total", "total")}
+    c["taxable_value"], c["grand_total"] = [_c(500.0, "taxable_value")], [_c(500.0, "grand_total")]
+    f = _fields()
+    reconcile(c, None, {}, None, [], [], f, 0.9)
+    assert f.conf("totals.taxable_value") >= 0.9 and f.conf("totals.grand_total") >= 0.9
+
+
 def test_amount_in_words_strips_bilingual_label_and_follows_the_wrap():
     toks = words("शब्द में / In words: Rupees Forty Two Thousand Five Hundred Fifty", 0.06, 0.5)
     toks += words("One Only", 0.06, 0.5 + 1.3 * H)

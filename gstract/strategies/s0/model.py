@@ -253,7 +253,7 @@ def _doc_xy(args):
     b = load(path, IngestOptions(), document_id=doc_id)
     scan(b)  # train on what extraction sees: hidden and injected text removed
     ws = words(b)
-    ys = labels(b, ws, _json.loads(Path(gt_path).read_text()))
+    ys = labels(b, ws, _json.loads(Path(gt_path).read_text(encoding="utf-8")))
     return np.array([w.feats for w in ws], dtype=np.float32).reshape(-1, len(feature_names())), np.array(ys)
 
 

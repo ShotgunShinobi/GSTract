@@ -166,8 +166,12 @@ def reconcile(c: dict[str, list[Cand]], line_taxable: float | None, line_tax: di
             x = vals[k]
             if x is not None and x.label != "lines" and line_tax.get(k) is not None and _near(v[k], line_tax[k], 0.6):
                 checks[f"lines_{k}"] = [k]
+        # "total = taxable, so no tax" needs two labelled amounts: equal amounts without a label are more often
+        # CGST and SGST, or one printed number taken twice
+        no_tax = t is not None and g is not None and g.label != "unlabeled" and \
+            not (t.tokens and g.tokens and t.tokens[0] is g.tokens[0]) and abs(g.value - t.value) < 1
         if v["grand_total"] is not None and v["taxable_value"] is not None and \
-                (v["cgst"] is not None or v["igst"] is not None or abs(v["grand_total"] - v["taxable_value"]) < 1):
+                (v["cgst"] is not None or v["igst"] is not None or no_tax):
             s_ = v["taxable_value"] + sum(v[k] or 0 for k in TAX_KEYS) + (v["round_off"] or 0)
             exact = _near(s_, v["grand_total"], 0.05)
             rounded = v["round_off"] is None and abs(s_ - v["grand_total"]) < 0.995 and float(v["grand_total"]).is_integer()

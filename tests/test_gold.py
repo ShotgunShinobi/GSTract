@@ -19,7 +19,7 @@ from gstract.settings import REPO_ROOT, reset_settings
 
 def test_label_config_is_checked_in_and_covers_the_schema():
     xml = gold.label_config()
-    assert (REPO_ROOT / "datasets" / "gold" / "label_studio.xml").read_text() == xml, \
+    assert (REPO_ROOT / "datasets" / "gold" / "label_studio.xml").read_text(encoding="utf-8") == xml, \
         "regenerate with: gstract gold config > datasets/gold/label_studio.xml"
     root = ET.fromstring(xml)
     names = {e.get("value") for e in root.iter("Label")}
@@ -103,7 +103,7 @@ def gold_dirs(tmp_path, monkeypatch):
     src = tmp_path / "incoming"
     src.mkdir()
     Image.new("RGB", (850, 1100), "white").save(src / "Sample Invoice 01.png")
-    (src / "sources.csv").write_text("file,source_url,license\nSample Invoice 01.png,https://example.org/s.png,CC-BY-4.0\n")
+    (src / "sources.csv").write_text("file,source_url,license\nSample Invoice 01.png,https://example.org/s.png,CC-BY-4.0\n", encoding="utf-8")
     yield tmp_path, src
     reset_settings()
 
@@ -112,19 +112,19 @@ def test_prepare_then_import_round_trip(gold_dirs):
     tmp, src = gold_dirs
     prep = gold.prepare(str(src))
     assert prep["documents"] == 1 and prep["missing_source_url"] == []
-    tasks = json.loads(Path(prep["tasks"]).read_text())
+    tasks = json.loads(Path(prep["tasks"]).read_text(encoding="utf-8"))
     assert tasks[0]["data"]["doc_id"] == "gold-sample-invoice-01"
     assert tasks[0]["data"]["pages"] == ["/data/local-files/?d=gold/pages/gold-sample-invoice-01-p1.png"]
 
     inv = intra_state_invoice()
     values = flatten(inv)
     export = tmp / "export.json"
-    export.write_text(json.dumps(_export_from(tasks, values)))
+    export.write_text(json.dumps(_export_from(tasks, values)), encoding="utf-8")
     out = gold.import_export(str(export))
     assert out["imported"] == 1, out["problems"]
     assert not [p for ps in out["problems"].values() for p in ps], out["problems"]
 
-    gt = json.loads((tmp / "data" / "gold" / "gt" / "gold-sample-invoice-01.json").read_text())
+    gt = json.loads((tmp / "data" / "gold" / "gt" / "gold-sample-invoice-01.json").read_text(encoding="utf-8"))
     got = flatten(type(inv).model_validate(gt["invoice"]))
     assert got == values
     assert gt["evidence"]["supplier.gstin"]["page"] == 1
@@ -139,7 +139,7 @@ def test_prepare_then_import_round_trip(gold_dirs):
 
 def test_import_blocks_line_boxes_without_row_and_conflicting_values(gold_dirs):
     tmp, src = gold_dirs
-    tasks = json.loads(Path(gold.prepare(str(src))["tasks"]).read_text())
+    tasks = json.loads(Path(gold.prepare(str(src))["tasks"]).read_text(encoding="utf-8"))
     export = _export_from(tasks, {"invoice_number": "A-1", "line_items[0].hsn_sac": "7326"})
     res = export[0]["annotations"][1]["result"]
     export[0]["annotations"][1]["result"] = [r for r in res if r["type"] != "number"]  # drop the row number
@@ -151,7 +151,7 @@ def test_import_blocks_line_boxes_without_row_and_conflicting_values(gold_dirs):
             r["value"] = {**r["value"], "text": ["A-2"]}
     export[0]["annotations"][1]["result"] += dup
     p = tmp / "export.json"
-    p.write_text(json.dumps(export))
+    p.write_text(json.dumps(export), encoding="utf-8")
     out = gold.import_export(str(p))
     problems = out["problems"]["gold-sample-invoice-01"]
     assert out["imported"] == 0

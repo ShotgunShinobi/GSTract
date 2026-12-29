@@ -103,7 +103,7 @@ def _read_sources(src: Path) -> dict[str, dict[str, str]]:
     p = src / "sources.csv"
     if not p.exists():
         return {}
-    with p.open(newline="") as f:
+    with p.open(newline="", encoding="utf-8") as f:
         return {row["file"]: {"source_url": row.get("source_url", ""), "license": row.get("license", "")}
                 for row in csv.DictReader(f)}
 
@@ -162,10 +162,10 @@ def prepare(src_dir: str, url_prefix: str = "/data/local-files/?d=") -> dict[str
         tasks.append({"data": {
             "doc_id": doc_id, "file": f"docs/{dest.name}", "sha256": sha,
             "source_url": meta.get("source_url", ""), "license": meta.get("license", ""),
-            "pages": [url_prefix + str(p.relative_to(s.data_dir)) for p in pages],
+            "pages": [url_prefix + p.relative_to(s.data_dir).as_posix() for p in pages],
         }})
     out = base / "label_studio_tasks.json"
-    out.write_text(json.dumps(tasks, indent=1, ensure_ascii=False))
+    out.write_text(json.dumps(tasks, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
     return {"documents": len(tasks), "tasks": str(out), "missing_source_url": missing_source}
 
 
@@ -329,7 +329,7 @@ def import_export(export_path: str, strict: bool = True) -> dict[str, Any]:
     """Label Studio JSON export -> data/gold/gt/*.json and datasets/gold/{manifest.jsonl,dataset.json}."""
     s = settings()
     base = s.data_dir / SPLIT
-    tasks = json.loads(Path(export_path).read_text())
+    tasks = json.loads(Path(export_path).read_text(encoding="utf-8"))
     rows, report = [], {}
     for task in tasks:
         doc = parse_task(task)
@@ -350,7 +350,7 @@ def import_export(export_path: str, strict: bool = True) -> dict[str, Any]:
             continue
         meta = gt.pop("_meta")
         (base / "gt").mkdir(parents=True, exist_ok=True)
-        (base / "gt" / f"{doc.doc_id}.json").write_text(json.dumps(gt, indent=1, ensure_ascii=False))
+        (base / "gt" / f"{doc.doc_id}.json").write_text(json.dumps(gt, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
         pages = len(doc.data.get("pages", [])) or 1
         rows.append({
             "attack": None, "attack_target": None, "degradation_level": QUALITY.get(doc.quality or "clean"),
@@ -364,13 +364,13 @@ def import_export(export_path: str, strict: bool = True) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     rows.sort(key=lambda r: r["doc_id"])
     manifest = "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in rows)
-    (out_dir / "manifest.jsonl").write_text(manifest)
+    (out_dir / "manifest.jsonl").write_text(manifest, encoding="utf-8", newline="\n")
     (out_dir / "dataset.json").write_text(json.dumps({
         "name": SPLIT, "version": f"gold-{dt.date.today().isoformat()}", "documents": len(rows),
         "pages": sum(r["pages"] for r in rows), "manifest_sha256": hashlib.sha256(manifest.encode()).hexdigest(),
         "frozen": True, "created": dt.date.today().isoformat(),
         "build_command": f"gstract gold import {Path(export_path).name}",
         "note": "Real public invoices labelled by hand. Documents are not redistributed: fetch them from source_url.",
-    }, indent=2) + "\n")
+    }, indent=2) + "\n", encoding="utf-8", newline="\n")
     return {"imported": len(rows), "tasks": len(tasks), "manifest": str(out_dir / "manifest.jsonl"),
             "problems": {k: v for k, v in report.items() if v}}

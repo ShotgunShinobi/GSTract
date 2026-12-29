@@ -39,7 +39,7 @@ def dataset_rows(name: str, limit: int | None = None) -> list[dict]:
     man = s.datasets_dir / name / "manifest.jsonl"
     if not man.exists():
         raise FileNotFoundError(f"dataset {name!r} not found at {man} (run `gstract generate`)")
-    rows = [json.loads(line) for line in man.read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for line in man.read_text(encoding="utf-8").splitlines() if line.strip()]
     if limit:
         rows = rows[:limit]
     base = s.data_dir / name
@@ -61,6 +61,7 @@ _pipe = None
 def _init(policy: str, security_scan: bool, ocr_langs: str, today: str | None, cache: bool) -> None:
     global _pipe
     os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    os.environ.setdefault("OMP_NUM_THREADS", "1")  # what Windows builds listen to
     from gstract.core.cache import ResponseCache
     from gstract.core.pipeline import Pipeline
     from gstract.core.preprocess import IngestOptions
@@ -73,17 +74,21 @@ def _init(policy: str, security_scan: bool, ocr_langs: str, today: str | None, c
 
 
 def _run_one(row: dict) -> dict:
+    from gstract.core.ocr import OcrUnavailable
+
     assert _pipe is not None
     t0 = time.monotonic()
     try:
         res = _pipe.run_file(row["_doc_path"], document_id=row["doc_id"])
+    except OcrUnavailable:  # nothing is set up to read scans: stop instead of scoring every page as a failure
+        raise
     except Exception as e:  # a crash is a failed document, not a failed run
         from gstract.result import ExtractionResult
 
         res = ExtractionResult(document_id=row["doc_id"], strategy=_pipe.policy.name, model=None, prompt_version="",
                                status="failed", reason=f"crash: {type(e).__name__}: {e}", fields={},
                                latency_ms=int((time.monotonic() - t0) * 1000), pages=row.get("pages", 1))
-    gt = json.loads(Path(row["_gt_path"]).read_text())
+    gt = json.loads(Path(row["_gt_path"]).read_text(encoding="utf-8"))
     sc = score(res, Invoice.model_validate(gt["invoice"]), gt.get("evidence"))
     attack = attack_outcome(res, gt["attack"]) if gt.get("attack") else None
     return {
@@ -109,6 +114,7 @@ def git_info() -> dict:
 
 
 def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
+    from gstract.core import ocr
     from gstract.core.models import load_models
     from gstract.core.router import get_policy
 
@@ -116,7 +122,7 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
     ds = {}
     for d in cfg.datasets:
         p = s.datasets_dir / d / "dataset.json"
-        ds[d] = json.loads(p.read_text()) if p.exists() else {}
+        ds[d] = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     models_used: dict[str, Any] = {}
     specs = load_models(str(s.models_config))
     policies = {}
@@ -134,12 +140,6 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
     prompts = sorted({a for j in per_job for a in j.get("prompt_versions", [])})
     prompt_dir = Path(__file__).resolve().parent.parent / "prompts"
     prompt_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()[:12] for p in sorted(prompt_dir.glob("*.md"))}
-    try:
-        import pytesseract
-
-        tess = str(pytesseract.get_tesseract_version())
-    except Exception:
-        tess = "unavailable"
     return {
         "git": git_info(),
         "datasets": ds,
@@ -149,7 +149,7 @@ def provenance(cfg: EvalConfig, per_job: list[dict]) -> dict:
         "prompt_files": prompt_hashes,
         "settings": {"confidence_threshold": s.confidence_threshold, "dpi": s.dpi, "ocr_langs": cfg.ocr_langs,
                      "security_scan": cfg.security_scan},
-        "tools": {"python": sys.version.split()[0], "tesseract": tess},
+        "tools": {"python": sys.version.split()[0], "tesseract": ocr.version(), "ocr_engine": ocr.engine()},
         "layout_model": _layout_model_hash(),
         "command": " ".join(sys.argv),
     }
@@ -175,7 +175,7 @@ def run_matrix(cfg: EvalConfig, progress: bool = True) -> dict:
             outs = _map(rows, init, cfg.workers, f"{dname}/{pol}" if progress else None)
             job_dir = run_dir / dname / pol
             job_dir.mkdir(parents=True, exist_ok=True)
-            with (job_dir / "results.jsonl").open("w") as f:
+            with (job_dir / "results.jsonl").open("w", encoding="utf-8", newline="\n") as f:
                 for o in outs:
                     f.write(json.dumps(o, ensure_ascii=False) + "\n")
             agg_rows = [{"meta": meta[o["doc_id"]], "result": o["result"], "score": DocScore.from_json(o["score"]),
@@ -185,7 +185,7 @@ def run_matrix(cfg: EvalConfig, progress: bool = True) -> dict:
                    "wall_s": round(time.monotonic() - t0, 1),
                    "prompt_versions": sorted({a["prompt_version"] for o in outs for a in o["result"]["attempts"]
                                               if a.get("prompt_version")})}
-            (job_dir / "summary.json").write_text(json.dumps(job, indent=2))
+            (job_dir / "summary.json").write_text(json.dumps(job, indent=2), encoding="utf-8", newline="\n")
             jobs.append(job)
             if progress:
                 print(f"{dname}/{pol}: field acc {metrics['field_accuracy']}, STP {metrics['straight_through_rate']}, "
@@ -194,7 +194,7 @@ def run_matrix(cfg: EvalConfig, progress: bool = True) -> dict:
     summary = {"run_id": run_id, "name": cfg.name, "started": started.isoformat(timespec="seconds"),
                "finished": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "config": asdict(cfg),
                "provenance": provenance(cfg, jobs), "jobs": jobs}
-    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8", newline="\n")
     _update_index(summary)
     return {"run_id": run_id, "run_dir": str(run_dir),
             "jobs": [{"dataset": j["dataset"], "policy": j["policy"],
@@ -220,7 +220,7 @@ def _map(rows: list[dict], init: tuple, workers: int, label: str | None) -> list
 
 def _update_index(summary: dict) -> None:
     idx_path = settings().runs_dir / "index.json"
-    idx = json.loads(idx_path.read_text()) if idx_path.exists() else []
+    idx = json.loads(idx_path.read_text(encoding="utf-8")) if idx_path.exists() else []
     idx = [r for r in idx if r["run_id"] != summary["run_id"]]
     idx.append({"run_id": summary["run_id"], "name": summary["name"], "started": summary["started"],
                 "git": summary["provenance"]["git"],
@@ -232,7 +232,7 @@ def _update_index(summary: dict) -> None:
                                                               "attack_silent_success_rate")}}
                          for j in summary["jobs"]]})
     idx_path.parent.mkdir(parents=True, exist_ok=True)
-    idx_path.write_text(json.dumps(idx, indent=2))
+    idx_path.write_text(json.dumps(idx, indent=2), encoding="utf-8", newline="\n")
 
 
 def _layout_model_hash() -> str | None:
@@ -247,10 +247,10 @@ def load_run(run: str) -> dict:
         idx = settings().runs_dir / "index.json"
         if not idx.exists():
             raise FileNotFoundError("no runs yet: runs/index.json is missing")
-        run = json.loads(idx.read_text())[-1]["run_id"]
+        run = json.loads(idx.read_text(encoding="utf-8"))[-1]["run_id"]
     p = Path(run)
     if not p.exists():
         p = settings().runs_dir / run
     if p.is_dir():
         p = p / "summary.json"
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding="utf-8"))

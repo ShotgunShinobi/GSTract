@@ -16,9 +16,26 @@ from PIL import Image
 
 from gstract.generator.data import InvoiceSpec
 from gstract.schema import flatten
+from gstract.settings import settings
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 CHROMIUM_FALLBACK = "/opt/pw-browsers/chromium"
+FONT_URL = "http://fonts.gstract.invalid/"  # answered by the renderer itself, never by the network
+FONTS = {  # family -> {(weight, style): file in assets/fonts}; used when `gstract fetch-assets` has been run
+    "DejaVu Sans": {("normal", "normal"): "DejaVuSans.ttf", ("bold", "normal"): "DejaVuSans-Bold.ttf"},
+    "DejaVu Sans Mono": {("normal", "normal"): "DejaVuSansMono.ttf", ("bold", "normal"): "DejaVuSansMono-Bold.ttf"},
+    "DejaVu Serif": {("normal", "normal"): "DejaVuSerif.ttf", ("bold", "normal"): "DejaVuSerif-Bold.ttf"},
+    "Noto Sans": {("normal", "normal"): "NotoSans-Regular.ttf", ("bold", "normal"): "NotoSans-Bold.ttf",
+                  ("normal", "italic"): "NotoSans-Italic.ttf", ("bold", "italic"): "NotoSans-BoldItalic.ttf"},
+    "Noto Sans Devanagari": {("normal", "normal"): "NotoSansDevanagari-Regular.ttf",
+                             ("bold", "normal"): "NotoSansDevanagari-Bold.ttf"},
+    "Noto Sans Tamil": {("normal", "normal"): "NotoSansTamil-Regular.ttf",
+                        ("bold", "normal"): "NotoSansTamil-Bold.ttf"},
+    "Lohit Devanagari": {("normal", "normal"): "Lohit-Devanagari.ttf"},
+    "Lohit Tamil": {("normal", "normal"): "Lohit-Tamil.ttf"},
+    "Comic Neue": {("normal", "normal"): "ComicNeue-Regular.otf", ("bold", "normal"): "ComicNeue-Bold.otf",
+                   ("normal", "italic"): "ComicNeue-Italic.otf", ("bold", "italic"): "ComicNeue-BoldItalic.otf"},
+}
 
 PAGE_SIZES = {  # width, height in mm (height None = fit content)
     "a4": (210, 296.5),
@@ -133,6 +150,14 @@ def gt_print_problems(spec: InvoiceSpec, boxes: dict[str, dict]) -> list[str]:
     return problems
 
 
+def font_css(folder: Path) -> str:
+    """@font-face rules for the downloaded fonts; empty when they come from the system (Linux)."""
+    return "".join(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-style: {style}; '
+                   f'src: url("{FONT_URL}{file}"); }}\n'
+                   for family, faces in FONTS.items() for (weight, style), file in faces.items()
+                   if (folder / file).exists())
+
+
 class Renderer:
     """One headless Chromium per process; reuse it across documents."""
 
@@ -140,10 +165,20 @@ class Renderer:
         from playwright.sync_api import sync_playwright
 
         self.dpi = dpi
+        import playwright
+
+        if (Path(playwright.__file__).parent / "driver" / "package" / ".local-browsers").exists():
+            os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")  # Chromium installed inside the venv
         self._pw = sync_playwright().start()
         exe = os.environ.get("GSTRACT_CHROMIUM") or (CHROMIUM_FALLBACK if Path(CHROMIUM_FALLBACK).exists() else None)
         self._browser = self._pw.chromium.launch(executable_path=exe) if exe else self._pw.chromium.launch()
         self._page = self._browser.new_page()
+        self._fonts = settings().assets_dir / "fonts"
+        self._font_css = font_css(self._fonts)
+        if self._font_css:
+            self._page.route(f"{FONT_URL}*", lambda route: route.fulfill(
+                path=self._fonts / route.request.url.removeprefix(FONT_URL),
+                headers={"Access-Control-Allow-Origin": "*"}))
 
     def close(self) -> None:
         try:
@@ -163,6 +198,8 @@ class Renderer:
             import re
 
             html = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", html, count=1, flags=re.S)
+        if self._font_css:
+            html = html.replace("<style>", f"<style>\n{self._font_css}", 1)
         w_mm, h_mm = PAGE_SIZES[spec.template.page]
         self._page.set_viewport_size({"width": int(w_mm / 25.4 * 96) + 2, "height": 1200})
         self._page.set_content(html, wait_until="load")

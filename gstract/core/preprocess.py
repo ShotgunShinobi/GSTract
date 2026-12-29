@@ -13,12 +13,14 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
+from gstract.core import ocr
 from gstract.core.bundle import DocumentBundle, InputKind, Page, Token
 from gstract.gst.einvoice import verify_qr
 from gstract.settings import settings
@@ -123,7 +125,9 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
             img = np.asarray(pp.render(scale=scale).to_pil().convert("RGB"))
             plp = pl.pages[i]
             chars = [_char_dict(c, plp) for c in plp.chars]
-            words = plp.extract_words(keep_blank_chars=False, use_text_flow=False, extra_attrs=["size"])
+            twice = overprinted(plp.chars)
+            text_page = plp.filter(partial(_not_in, twice)) if twice else plp
+            words = text_page.extract_words(keep_blank_chars=False, use_text_flow=False, extra_attrs=["size"])
             tokens = []
             for w in words:
                 bbox = _clip_box((w["x0"] / plp.width, w["top"] / plp.height, w["x1"] / plp.width,
@@ -146,6 +150,23 @@ def _load_pdf(data: bytes, opts: IngestOptions) -> tuple[list[Page], InputKind, 
     doc_kind: InputKind = _image_kind(image_pages) if image_pages and len(image_pages) * 2 > len(pages) \
         else "born_digital"
     return pages, doc_kind, meta
+
+
+def _not_in(ids: set[int], obj: dict) -> bool:
+    return id(obj) not in ids
+
+
+def overprinted(chars: list[dict], tol_pt: float = 0.5) -> set[int]:
+    """ids of characters that repeat one already printed on the same spot (text shadows, fake bold)."""
+    seen: dict[tuple, list[tuple[float, float]]] = {}
+    out = set()
+    for c in chars:
+        spots = seen.setdefault((c["text"], c.get("fontname"), round(float(c.get("size") or 0), 1)), [])
+        if any(abs(c["x0"] - x) <= tol_pt and abs(c["top"] - y) <= tol_pt for x, y in spots):
+            out.add(id(c))
+        else:
+            spots.append((c["x0"], c["top"]))
+    return out
 
 
 def _char_dict(c: dict, page) -> dict:
@@ -422,20 +443,23 @@ def ocr_tokens(img: np.ndarray, page: int, langs: str = "eng+hin+tam", prepare: 
         passes = [(langs, "6"), ("eng", "11")]
     else:
         passes = [(langs, "3")]
-    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{passes}|v2".encode()).hexdigest()
+    key = hashlib.sha256(np.ascontiguousarray(img).tobytes() + f"{img.shape}|{passes}|{ocr.engine()}|v3".encode()).hexdigest()
     cache = settings().cache_dir / "ocr" / key[:2] / f"{key}.json"
     if cache.exists():
         try:
-            return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text())]
+            return [Token(t[0], page, tuple(t[1]), t[2], "ocr") for t in json.loads(cache.read_text(encoding="utf-8"))]
         except (OSError, ValueError, IndexError):
             pass
-    out = _tesseract(img, page, *passes[0])
-    for lg, psm in passes[1:]:
-        out = merge_ocr(out, _tesseract(img, page, lg, psm))
+    results = [_tesseract(img, page, lg, psm) for lg, psm in passes]
+    out = results[0] or []
+    for r in results[1:]:
+        out = merge_ocr(out, r or [])
+    if any(r is None for r in results):  # a timeout may not repeat; caching it would lose the page for good
+        return out
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps([[t.text, list(t.bbox), t.conf] for t in out]))
+        tmp.write_text(json.dumps([[t.text, list(t.bbox), t.conf] for t in out]), encoding="utf-8", newline="\n")
         tmp.replace(cache)
     except OSError:
         pass
@@ -490,30 +514,16 @@ def merge_ocr(a: list[Token], b: list[Token], overlap: float = 0.4) -> list[Toke
 OCR_PASS_TIMEOUT_S = 60  # Tesseract can spin for many minutes on a pathological page; one pass may not
 
 
-def _tesseract(img: np.ndarray, page: int, langs: str, psm: str) -> list[Token]:
-    import pytesseract
-
+def _tesseract(img: np.ndarray, page: int, langs: str, psm: str) -> list[Token] | None:
+    """One OCR pass; None when it failed, so the other pass still counts and the result is not cached."""
     h, w = img.shape[:2]
-    pil = Image.fromarray(img)
     try:
-        try:
-            d = pytesseract.image_to_data(pil, lang=langs, config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
-                                          timeout=OCR_PASS_TIMEOUT_S)
-        except pytesseract.TesseractError:
-            d = pytesseract.image_to_data(pil, lang="eng", config=f"--psm {psm}", output_type=pytesseract.Output.DICT,
-                                          timeout=OCR_PASS_TIMEOUT_S)
-    except RuntimeError:  # timed out: this pass reads nothing, the other pass still counts
-        logging.getLogger(__name__).warning("OCR pass psm %s timed out on page %s", psm, page)
-        return []
-    out = []
-    for i, text in enumerate(d["text"]):
-        text = (text or "").strip()
-        conf = float(d["conf"][i])
-        if not text or conf < 0:
-            continue
-        x, y, bw, bh = d["left"][i], d["top"][i], d["width"][i], d["height"][i]
-        out.append(Token(text, page, (x / w, y / h, (x + bw) / w, (y + bh) / h), conf / 100, "ocr"))
-    return out
+        words = ocr.read(img, langs, psm, OCR_PASS_TIMEOUT_S)
+    except ocr.OcrError as e:
+        logging.getLogger(__name__).warning("OCR pass psm %s failed on page %s: %s", psm, page, e)
+        return None
+    return [Token(text.strip(), page, (x / w, y / h, (x + bw) / w, (y + bh) / h), conf / 100, "ocr")
+            for text, conf, x, y, bw, bh in words if text.strip() and conf >= 0]
 
 
 def _read_qr(pages: list[Page]) -> list[str]:

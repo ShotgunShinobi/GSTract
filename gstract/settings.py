@@ -65,6 +65,11 @@ class Settings:
         return _path("GSTRACT_CACHE_DIR", self.var_dir / "cache")
 
     @property
+    def assets_dir(self) -> Path:
+        """Fonts and OCR language data from `gstract fetch-assets` (Linux gets them from system packages)."""
+        return _path("GSTRACT_ASSETS_DIR", self.home / "assets")
+
+    @property
     def ledger_path(self) -> Path:
         return self.var_dir / "spend_ledger.jsonl"
 

@@ -136,13 +136,33 @@ def test_sandbox_enforces_limits(tmp_path, monkeypatch):
     bad.write_bytes(b"%PDF-1.7\n" + b"0" * 1000)
     with pytest.raises(SandboxError):
         parse_in_sandbox(str(bad), "d")
-    monkeypatch.setenv("GSTRACT_PARSE_MEMORY_MB", "64")  # far too little to even start the parser
+    monkeypatch.setenv("GSTRACT_PARSE_MEMORY_MB", "16")  # far too little to even start the parser
     reset_settings()
     from PIL import Image
 
     Image.new("RGB", (100, 100), "white").save(tmp_path / "ok.png")
     with pytest.raises(SandboxError):
         parse_in_sandbox(str(tmp_path / "ok.png"), "d")
+    monkeypatch.setenv("GSTRACT_PARSE_MEMORY_MB", "2048")
+    reset_settings()
+    assert parse_in_sandbox(str(tmp_path / "ok.png"), "d").pages  # the same file parses within normal limits
+    monkeypatch.setenv("GSTRACT_PARSE_TIMEOUT_S", "0")
+    reset_settings()
+    with pytest.raises(SandboxError, match="took longer"):
+        parse_in_sandbox(str(tmp_path / "ok.png"), "d")
+
+
+def test_sandbox_hides_secrets_from_the_parser(tmp_path, monkeypatch):
+    from gstract.worker import sandbox
+
+    seen = {}
+    monkeypatch.setattr(sandbox, "_run", lambda args, env: seen.update(env) or (1, "stop"))
+    secrets = ("GSTRACT_API_KEYS", "GSTRACT_WEBHOOK_SECRET", "DATABASE_URL", "REDIS_URL", "POSTGRES_PASSWORD")
+    for name in secrets:
+        monkeypatch.setenv(name, "s3cret")
+    with pytest.raises(sandbox.SandboxError):
+        sandbox.parse_in_sandbox(str(tmp_path / "x.pdf"), "d")
+    assert seen and "s3cret" not in seen.values()
 
 
 def test_webhook_signature():

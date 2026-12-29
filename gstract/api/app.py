@@ -347,7 +347,7 @@ def get_eval(run_id: str, key: ApiKey = Depends(current_key)) -> dict:
 def leaderboard() -> dict:
     """Public: the latest result for each dataset and policy across recorded runs."""
     idx = settings().runs_dir / "index.json"
-    runs = json.loads(idx.read_text()) if idx.exists() else []
+    runs = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() else []
     latest: dict[tuple[str, str], dict] = {}
     for r in runs:
         for j in r["jobs"]:
