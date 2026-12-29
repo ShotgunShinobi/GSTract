@@ -354,6 +354,34 @@ rules, none tied to a template:
 Those rules were chosen after seeing the test split, so the 1.7% is a second look and somewhat
 optimistic. Further tuning stopped there.
 
+### On Windows
+
+Run `20261229-141223-windows-final-e14fdc3` at commit `e14fdc3`: Windows 11, `tesserocr` 2.13 (Tesseract 5.5.4), nine
+workers. The tables above come from Linux with Tesseract 5.3.4 and older code.
+
+| Split | Policy | Field acc. | Critical acc. | Line F1 | STP | Silent errors (all / critical) | Fields to review |
+|---|---|---|---|---|---|---|---|
+| smoke | `offline` | 67.1% | 80.7% | 53.0% | 16.0% | 0.33% / 0.22% | 41.8% |
+| smoke | `offline-ml` | 70.1% | 86.0% | 54.1% | 16.0% | 0.30% / 0.22% | 43.3% |
+| dev | `offline` | 66.5% | 80.9% | 60.7% | 15.3% | 0.28% / 0.26% | 33.9% |
+| dev | `offline-ml` | 70.6% | 85.4% | 61.9% | 15.3% | 0.28% / 0.26% | 37.5% |
+| test | `offline` | 43.0% | 67.0% | 20.1% | 0.0% | 2.13% / 0.31% | 57.4% |
+| test | `offline-ml` | 44.5% | 70.8% | 19.9% | 0.0% | 1.96% / 0.29% | 57.9% |
+| adversarial | `offline` | 77.3% | 85.1% | 70.6% | 0.0% | 0.82% / 0.00% | 35.6% |
+| adversarial | `offline-ml` | 79.4% | 87.3% | 71.8% | 0.0% | 0.57% / 0.00% | 37.3% |
+
+No attack got through. Two fixes since the Linux runs change the results:
+
+- **Text printed twice is read once.** Shadows and fake bold write every character again on the same spot. In
+  51 of 57 handwriting-style PDFs (template J) the memo number was wrong for this reason, for example "316" read
+  as "331166". Reading one copy cut critical silent errors on the test split from 2.22% to 0.31% on Windows. It
+  was found by looking at the test split, so treat these test numbers as a second look.
+- **Equal amounts without a label no longer count as proof that a bill has no tax.** They are usually CGST and SGST.
+
+With template J readable, more of its fields are accepted, including wrong minor ones: units that were missed,
+and "Receiver's Sign." taken for the customer's name. That raised silent errors over all fields from 1.92% to 2.13%.
+These were left alone, because tuning on held-out templates would make the numbers meaningless.
+
 ### What the numbers show
 
 - **Exact text works.** On born-digital PDFs of the dev layouts, critical fields are 100% right, and 38% of those documents go straight through with no field left for review.
@@ -481,12 +509,14 @@ gstract/
   eval/         scoring, metrics and slices, runner, gate, HTML report
   api/          FastAPI app, DB models, auth/limits/webhooks, retention
   worker/       RQ jobs, sandboxed parser
+  assets.py     fonts and OCR language data for Windows
   gold.py       Label Studio prepare/import for the real-invoice gold set
   finetune.py   S5 training-data export
   prompts/      versioned prompts (their hash is part of every result)
   config/       models, policies, GST rates, the trained layout model (layout_model.txt.gz)
 datasets/       frozen manifests, CI baseline, gold-set labelling config
 web/            demo UI
+scripts/        setup.py: one-step installation
 ```
 
 ## Known limitations
@@ -494,6 +524,8 @@ web/            demo UI
 - Routing is per document: a mixed document takes the route of its hardest page.
 - S0 is reliable on layouts it was developed on, and cautious but often unable to finish on new ones. On held-out templates critical accuracy is 61% with rules only and 65% with the layout model, and nothing goes straight through. Its label vocabulary covers English and Hindi well and Tamil only partly. The main ways to close the gap are more layout families in the generator, a labelled real-invoice gold set to train and test on, and a self-hosted open-weight model (S5).
 - The layout model learns from five synthetic layout families. On held-out templates it adds 3–7 points of critical accuracy on layouts like those (retail bills +6.5, receipts +4.7, handwritten bills +3.4) and about one point on the Tamil B2B layout. Real invoices (the gold set) would be the real test.
+- Photo correction can mistake an empty part of a page for the whole page and crop the text away (1 of 500 test documents). Such a page goes to review with nothing read.
+- A few heavily degraded pages make Tesseract run past its 60-second limit for one pass (4 of 850 documents on Windows). The other pass still counts.
 - S0's free-text fields (names, addresses, descriptions) have no checksum, so on scans they almost always go to review.
 - Faint grey instruction text on noisy scans can escape the instruction detector (see the adversarial results). Such text would then still be visible to S5 in the page image.
 - The gold set has tooling and a guide but no labelled documents yet.
